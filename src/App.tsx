@@ -5,6 +5,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { QuickModals } from './components/QuickModals';
 import { PrintInvoiceModal } from './components/PrintInvoiceModal';
 import { AuthPage } from './pages/AuthPage';
+import { OnboardingPage } from './pages/OnboardingPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { PosPage } from './pages/PosPage';
 import { QuotesPage } from './pages/QuotesPage';
@@ -21,13 +22,13 @@ import { SettingsPage } from './pages/SettingsPage';
 import { PublicCatalogView } from './pages/PublicCatalogView';
 
 function AppShell() {
-  const { ready, authSession, setAuthSession, page, notify } = useApp();
+  const { ready, accountLoading, needsOnboarding, authSession, setAuthSession, page, notify } = useApp();
 
-  if (!ready) {
+  if (!ready || accountLoading) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-[#f6f7f4] text-[#1e5948] gap-3">
-        <img src="/icon.svg" alt="Esep" className="w-12 h-12 rounded-2xl animate-pulse" />
-        <div className="text-sm font-bold">Загрузка локальной базы Esep...</div>
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#f8fafc] text-[#2563eb] gap-3">
+        <img src="/icon.svg" alt="Esep" className="w-11 h-11 rounded-2xl animate-pulse" />
+        <div className="text-sm font-semibold text-[#475569]">Загрузка...</div>
       </div>
     );
   }
@@ -39,13 +40,17 @@ function AppShell() {
           setAuthSession(session);
           notify(
             opts?.isNewRegistration
-              ? `Добро пожаловать в Esep, ${session.displayName}!`
-              : `С возвращением, ${session.displayName}!`,
+              ? `Добро пожаловать, ${session.displayName}!`
+              : `Добро пожаловать, ${session.displayName}!`,
             'success'
           );
         }}
       />
     );
+  }
+
+  if (needsOnboarding) {
+    return <OnboardingPage />;
   }
 
   return (
@@ -75,7 +80,7 @@ function AppShell() {
 export default function App() {
   const params = new URLSearchParams(window.location.search);
   if (params.get('catalog') === '1') {
-    return <PublicCatalogView storeKey={params.get('store') || 'stroy-alatoo-main'} />;
+    return <PublicCatalogView storeKey={params.get('store') || 'default-store'} />;
   }
 
   return (

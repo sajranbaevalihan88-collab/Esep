@@ -46,9 +46,9 @@ export function DocumentsPage() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">Документы и Фото накладных</h1>
+        <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">Документы</h1>
         <p className="text-xs text-[var(--ink-muted)]">
-          Храните фото бумажных накладных, чеков и страниц старой тетради локально в IndexedDB — доступны даже без интернета
+          Фото накладных, чеков и рабочих записей
         </p>
       </div>
 

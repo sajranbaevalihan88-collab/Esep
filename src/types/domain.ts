@@ -323,6 +323,7 @@ export interface SyncConfig {
 
 export interface StoreSettings {
   id: 'main';
+  onboardingCompleted?: boolean;
   storeName: string;
   businessType: 'stroy' | 'shop' | 'wholesale' | 'grocery' | 'clothing' | 'cafe';
   phone: string;

@@ -56,7 +56,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
     logoutAccount,
     syncState,
     triggerSync,
-    toggleSimulatedOffline,
     updateSettings,
     tr,
     setQuickModal,
@@ -144,17 +143,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
         icon: RefreshCw,
       };
     }
-    if (syncState.simulatedOffline || !syncState.isOnline) {
+    if (!syncState.isOnline || !syncState.serverReachable) {
       return {
         label: `${tr('status_offline_local')}${syncState.pendingCount > 0 ? ` · ${syncState.pendingCount}` : ''}`,
-        dot: 'bg-amber-500',
-        cls: 'bg-[var(--warn-bg)] text-[var(--warn-ink)] border-[var(--warn-border)]',
-        icon: CloudOff,
-      };
-    }
-    if (!syncState.serverReachable) {
-      return {
-        label: `Локальный режим${syncState.pendingCount > 0 ? ` · ${syncState.pendingCount} в очереди` : ''}`,
         dot: 'bg-amber-500',
         cls: 'bg-[var(--warn-bg)] text-[var(--warn-ink)] border-[var(--warn-border)]',
         icon: CloudOff,
@@ -163,7 +154,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     if (syncState.pendingCount > 0) {
       return {
         label: `${tr('status_online_pending')} ${syncState.pendingCount}`,
-        dot: 'bg-emerald-500 animate-pulse',
+        dot: 'bg-blue-500 animate-pulse',
         cls: 'bg-[var(--green-soft)] text-[var(--green)] border-[var(--green-border)]',
         icon: Cloud,
       };
@@ -171,7 +162,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     return {
       label: tr('status_online_synced'),
       dot: 'bg-emerald-500',
-      cls: 'bg-[var(--success-bg)] text-[var(--success-ink)] border-[var(--green-border)]',
+      cls: 'bg-[var(--success-bg)] text-[var(--success-ink)] border-emerald-200',
       icon: Cloud,
     };
   };
@@ -196,13 +187,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
             onClick={() => handleNavigate('dashboard')}
             className="flex items-center gap-3 text-left w-full group cursor-pointer"
           >
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#15473a] to-[#256f5b] flex items-center justify-center shadow-sm shrink-0 group-hover:scale-[1.03] transition-transform">
-              <img src="/icon.svg" alt="Esep" className="w-8 h-8 rounded-lg" />
+            <div className="w-9 h-9 rounded-xl overflow-hidden shadow-xs shrink-0 group-hover:scale-[1.03] transition-transform">
+              <img src="/icon.svg" alt="Esep" className="w-9 h-9" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="font-extrabold text-[20px] tracking-tight leading-none">Esep</span>
-              </div>
+              <div className="font-extrabold text-[19px] tracking-tight leading-none">Esep</div>
               <p className="text-[11px] text-[var(--ink-muted)] truncate mt-1">{tr('tagline')}</p>
             </div>
           </button>
@@ -256,7 +245,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                               : 'text-[var(--ink-soft)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)]'
                         }`}
                       >
-                        <Icon className={`w-[18px] h-[18px] shrink-0 ${item.primary && !active ? 'text-[#dcf2a5]' : ''}`} />
+                        <Icon className={`w-[18px] h-[18px] shrink-0 ${item.primary && !active ? 'text-white' : ''}`} />
                         <span className="truncate flex-1 text-left">{tr(item.labelKey)}</span>
                         {item.badge !== undefined && item.badge > 0 && (
                           <span
@@ -303,17 +292,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <span>{tr('nav_settings')}</span>
           </button>
 
-          {/* Compact Offline/Sync Widget */}
+          {/* Compact Sync & Account Card */}
           <div className="rounded-xl border border-[var(--line)] bg-[var(--card)] p-2.5 text-xs">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className={`w-2 h-2 rounded-full shrink-0 ${chip.dot}`} />
                 <span className="font-semibold truncate">
-                  {isOfflineEffective
-                    ? 'Офлайн-режим'
-                    : syncState.syncBackend === 'firebase'
-                      ? 'Firebase Облако'
-                      : 'Онлайн · Синхр.'}
+                  {isOfflineEffective ? 'Нет сети' : 'Синхронизировано'}
                 </span>
               </div>
               <button
@@ -325,12 +310,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <RefreshCw className={`w-3.5 h-3.5 ${syncState.syncing ? 'animate-spin' : ''}`} />
               </button>
             </div>
-            <div className="mt-1 flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
-              <span>Очередь: {syncState.pendingCount}</span>
-              <span>
-                {syncState.lastSyncAt ? formatDateRu(syncState.lastSyncAt, true).slice(12) : 'локально'}
-              </span>
-            </div>
+            {syncState.pendingCount > 0 && (
+              <div className="mt-1 text-[11px] text-[var(--warn-ink)] font-medium">
+                Не отправлено: {syncState.pendingCount}
+              </div>
+            )}
             {authSession && (
               <div className="mt-2 pt-2 border-t border-[var(--line)] flex items-center justify-between gap-1.5">
                 <span className="text-[11px] text-[var(--ink-soft)] truncate" title={authSession.email}>
@@ -357,9 +341,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <button
               onClick={() => handleNavigate('dashboard')}
-              className="lg:hidden w-9 h-9 rounded-xl bg-[#15473a] flex items-center justify-center shrink-0 overflow-hidden"
+              className="lg:hidden w-9 h-9 rounded-xl flex items-center justify-center shrink-0 overflow-hidden"
             >
-              <img src="/icon.svg" alt="Esep" className="w-8 h-8" />
+              <img src="/icon.svg" alt="Esep" className="w-9 h-9" />
             </button>
 
             <button
@@ -391,29 +375,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <button
               onClick={() => void triggerSync(false)}
               className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[12px] font-medium transition-colors cursor-pointer ${chip.cls}`}
-              title="Нажмите для синхронизации с сервером"
+              title="Нажмите для синхронизации"
             >
               <ChipIcon className={`w-3.5 h-3.5 shrink-0 ${syncState.syncing ? 'animate-spin' : ''}`} />
-              <span className="hidden md:inline max-w-[200px] truncate">{chip.label}</span>
+              <span className="hidden md:inline max-w-[180px] truncate">{chip.label}</span>
               {syncState.pendingCount > 0 && (
                 <span className="md:hidden font-bold tabular-nums">{syncState.pendingCount}</span>
               )}
-            </button>
-
-            {/* 1-Click Offline Simulator Toggle */}
-            <button
-              onClick={() => void toggleSimulatedOffline()}
-              className={`hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[12px] font-medium transition-colors cursor-pointer ${
-                syncState.simulatedOffline
-                  ? 'bg-amber-500 text-white border-amber-600'
-                  : 'bg-[var(--surface-soft)] text-[var(--ink-soft)] border-[var(--line)] hover:bg-[var(--surface-hover)]'
-              }`}
-              title="Переключить автономный (офлайн) режим вручную для проверки работы без интернета"
-            >
-              <CloudOff className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">
-                {syncState.simulatedOffline ? 'Офлайн ВКЛ' : 'Тест офлайн'}
-              </span>
             </button>
 
             {/* View mode toggle */}
@@ -453,7 +421,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             {canInstallPwa && (
               <button
                 onClick={() => void installPwa()}
-                className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#dcf2a5] text-[#1a483a] text-[12px] font-bold hover:brightness-95 cursor-pointer"
+                className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--green-soft)] text-[var(--green)] border border-[var(--green-border)] text-[12px] font-bold hover:brightness-95 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Установить</span>
@@ -495,9 +463,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
         <button
           onClick={() => handleNavigate('pos')}
-          className="flex items-center gap-1.5 px-4 py-2.5 -mt-4 rounded-2xl bg-[var(--green)] text-white font-bold text-[13px] shadow-lg shadow-[#245d4c]/30"
+          className="flex items-center gap-1.5 px-4 py-2.5 -mt-4 rounded-2xl bg-[var(--green)] text-white font-bold text-[13px] shadow-lg shadow-blue-600/30"
         >
-          <Plus className="w-4 h-4 text-[#dcf2a5]" />
+          <Plus className="w-4 h-4 text-white" />
           <span>Продажа</span>
         </button>
 
@@ -583,23 +551,23 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <div className="p-3 border-t border-[var(--line)] space-y-2">
               <button
                 onClick={() => {
-                  void toggleSimulatedOffline();
-                  setMobileMenuOpen(false);
-                }}
-                className="w-full py-2 px-3 rounded-xl border border-[var(--line)] text-xs font-semibold flex items-center justify-center gap-2"
-              >
-                <CloudOff className="w-4 h-4" />
-                {syncState.simulatedOffline ? 'Выключить офлайн-тест' : 'Включить офлайн-тест'}
-              </button>
-              <button
-                onClick={() => {
                   void triggerSync(false);
                   setMobileMenuOpen(false);
                 }}
                 className="w-full py-2.5 px-3 dp-btn-primary text-xs flex items-center justify-center gap-2"
               >
                 <RefreshCw className="w-4 h-4" />
-                {tr('btn_sync')} ({syncState.pendingCount})
+                {tr('btn_sync')}
+              </button>
+              <button
+                onClick={() => {
+                  void logoutAccount();
+                  setMobileMenuOpen(false);
+                }}
+                className="w-full py-2 px-3 rounded-xl border border-[var(--line)] text-xs font-semibold text-[var(--danger-ink)] flex items-center justify-center gap-2"
+              >
+                <LogOut className="w-4 h-4" />
+                Выйти из аккаунта
               </button>
             </div>
           </div>
@@ -613,9 +581,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
             key={toast.id}
             className={`pointer-events-auto px-4 py-3 rounded-xl shadow-lg border text-sm font-medium flex items-center gap-2.5 ${
               toast.tone === 'success'
-                ? 'bg-[var(--green)] text-white border-[#1a483a]'
+                ? 'bg-[#0f172a] text-white border-[#1e293b]'
                 : toast.tone === 'error'
-                  ? 'bg-[#b23b26] text-white border-[#8c2b1a]'
+                  ? 'bg-[#dc2626] text-white border-[#b91c1c]'
                   : toast.tone === 'warn'
                     ? 'bg-[var(--warn-bg)] text-[var(--warn-ink)] border-[var(--warn-border)]'
                     : 'bg-[var(--card)] text-[var(--ink)] border-[var(--line)]'

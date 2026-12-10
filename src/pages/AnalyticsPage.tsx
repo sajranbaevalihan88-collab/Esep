@@ -31,12 +31,9 @@ export function AnalyticsPage() {
   return (
     <div className="space-y-5">
       <div>
-        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#dcf2a5] text-[#1a483a] text-[11px] font-bold mb-1.5">
-          ВСЕ БИЗНЕС-ОТЧЁТЫ ОТКРЫТЫ БЕСПЛАТНО И ОФЛАЙН
-        </div>
-        <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">Аналитика, ABC, Воронки и Продавцы</h1>
+        <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">Аналитика</h1>
         <p className="text-xs text-[var(--ink-muted)]">
-          Выручка по товарам (ABC 80/15/5), залежалый товар 30+ дней, старение долгов и эффективность продавцов
+          ABC-анализ, рентабельность товаров, просроченные долги и показатели продавцов
         </p>
       </div>
 
@@ -118,7 +115,7 @@ export function AnalyticsPage() {
                     <span
                       className={`inline-block w-6 h-6 leading-6 text-center rounded-lg font-extrabold text-xs ${
                         r.abc === 'A'
-                          ? 'bg-[var(--green)] text-[#dcf2a5]'
+                          ? 'bg-[var(--green)] text-white'
                           : r.abc === 'B'
                             ? 'bg-[var(--warn-bg)] text-[var(--warn-ink)]'
                             : 'bg-[var(--surface-soft)] text-[var(--ink-muted)]'

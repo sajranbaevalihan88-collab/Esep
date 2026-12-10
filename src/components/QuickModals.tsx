@@ -528,7 +528,7 @@ function ExpenseForm({ documentId, onClose }: { documentId?: string; onClose: ()
         <div>
           <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-dashed border-[var(--control-border)] hover:bg-[var(--surface-hover)] text-xs font-medium cursor-pointer">
             <Camera className="w-4 h-4 text-[var(--green)]" />
-            <span>{photoDataUrl ? 'Фото чека прикреплено (заменить)' : 'Прикрепить фото чека (офлайн)'}</span>
+            <span>{photoDataUrl ? 'Фото чека прикреплено (заменить)' : 'Прикрепить фото чека'}</span>
             <input type="file" accept="image/*" capture="environment" className="hidden" onChange={handlePhoto} />
           </label>
         </div>
@@ -1102,7 +1102,7 @@ function StaffPinSwitcher({
     const target = staff.find((s) => s.id === selectedId);
     if (!target) return;
     if (target.pin && pin !== target.pin) {
-      setErr('Неверный PIN-код (подсказка для демо: 1111 / 2222 / 3333)');
+      setErr('Неверный PIN-код');
       return;
     }
     onSwitch(target.id);

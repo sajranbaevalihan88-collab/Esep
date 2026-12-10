@@ -180,9 +180,9 @@ export function StockPage() {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">Склад и управление товарами</h1>
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">Склад</h1>
           <p className="text-xs text-[var(--ink-muted)]">
-            Розничные и оптовые цены · Закупка в KGS/USD/RUB · Умный заказ и Ревизия (все функции открыты)
+            Остатки, закупочные и розничные цены, заказ поставщикам и ревизия
           </p>
         </div>
 

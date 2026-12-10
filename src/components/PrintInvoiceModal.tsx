@@ -117,7 +117,7 @@ export function PrintInvoiceModal() {
             {/* Header */}
             <div className={`flex ${isReceipt ? 'flex-col text-center' : 'justify-between items-start'} border-b border-gray-300 pb-4 mb-4`}>
               <div>
-                <div className={`font-extrabold ${isReceipt ? 'text-base' : 'text-xl'} text-[#1a483a]`}>
+                <div className={`font-extrabold ${isReceipt ? 'text-base' : 'text-xl'} text-[#0f172a]`}>
                   {settings.storeName}
                 </div>
                 {settings.address && <div className="text-gray-600 text-xs mt-0.5">{settings.address}</div>}
@@ -308,7 +308,7 @@ export function PrintInvoiceModal() {
           <div className="dp-print-sheet bg-white text-[#111] shadow-lg rounded-lg w-full max-w-[780px] p-8 text-[13px]">
             <div className="flex justify-between items-start border-b border-gray-300 pb-4 mb-4">
               <div>
-                <div className="text-xl font-extrabold text-[#1a483a]">{settings.storeName}</div>
+                <div className="text-xl font-extrabold text-[#0f172a]">{settings.storeName}</div>
                 <div className="text-xs text-gray-600">{settings.address} · {settings.phone}</div>
               </div>
               <div className="text-right">
@@ -349,7 +349,7 @@ export function PrintInvoiceModal() {
               </div>
               <div className="text-right tabular-nums">
                 {q.discount > 0 && <div className="text-xs text-gray-600">Скидка: −{formatMoney(q.discount)}</div>}
-                <div className="text-lg font-extrabold text-[#1a483a]">ИТОГО: {formatMoney(q.total)}</div>
+                <div className="text-lg font-extrabold text-[#1d4ed8]">ИТОГО: {formatMoney(q.total)}</div>
               </div>
             </div>
           </div>
@@ -391,7 +391,7 @@ export function PrintInvoiceModal() {
           <div className="dp-print-sheet bg-white text-[#111] shadow-lg rounded-lg w-full max-w-[780px] p-8 text-[13px]">
             <div className="flex justify-between border-b border-gray-300 pb-4 mb-4">
               <div>
-                <div className="text-xl font-extrabold text-[#1a483a]">{settings.storeName}</div>
+                <div className="text-xl font-extrabold text-[#0f172a]">{settings.storeName}</div>
                 <div className="text-xs text-gray-600">{settings.phone}</div>
               </div>
               <div className="text-right">

@@ -549,9 +549,9 @@ export function PosPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">Касса / Новая продажа</h1>
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">Новая продажа</h1>
           <p className="text-xs text-[var(--ink-muted)]">
-            Мгновенная продажа без обязательного выбора клиента · Смешанная оплата · Отгрузка частями
+            Оформление продажи, смешанная оплата и печать накладной
           </p>
         </div>
 
@@ -797,7 +797,7 @@ export function PosPage() {
             <div className="dp-card p-6 space-y-4">
               <h2 className="font-bold text-base">Продажа по фото бумажной накладной / тетради</h2>
               <p className="text-xs text-[var(--ink-muted)]">
-                Сфотографируйте бумажную накладную — фото сохранится офлайн в «Документах» и привяжется к этой продаже.
+                Прикрепите фото накладной — документ сохранится в разделе «Документы».
               </p>
               <label className="flex flex-col items-center justify-center gap-2 p-8 rounded-2xl border-2 border-dashed border-[var(--green-border)] bg-[var(--green-wash)] cursor-pointer hover:brightness-98">
                 <Camera className="w-8 h-8 text-[var(--green)]" />
@@ -1236,7 +1236,7 @@ export function PosPage() {
               onClick={() => void finalizeSale()}
               className="flex-1 py-3 px-4 dp-btn-primary text-sm flex items-center justify-center gap-2 shadow-md"
             >
-              <Check className="w-4 h-4 text-[#dcf2a5]" />
+              <Check className="w-4 h-4 text-white" />
               Оформить продажу
             </button>
             {mode === 'items' && (

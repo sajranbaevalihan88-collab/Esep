@@ -171,7 +171,7 @@ export function CustomersPage() {
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="font-bold text-sm truncate">{row.customer.name}</span>
                       {row.customer.isWholesale && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#dcf2a5] text-[#1a483a]">
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--green-soft)] text-[var(--green)]">
                           ОПТ
                         </span>
                       )}
@@ -224,7 +224,7 @@ export function CustomersPage() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <h2 className="text-xl font-extrabold">{activeRow.customer.name}</h2>
                     {activeRow.customer.isWholesale && (
-                      <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#dcf2a5] text-[#1a483a]">
+                      <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--green-soft)] text-[var(--green)]">
                         Оптовые цены
                       </span>
                     )}

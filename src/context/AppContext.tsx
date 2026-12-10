@@ -1,7 +1,12 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, saveEntity } from '../db/database';
-import { createDefaultSettings, ensureDatabaseInitialized, ROLE_PRESETS } from '../db/seed';
+import {
+  clearAllBusinessTables,
+  createBlankSettings,
+  initializeCleanAccountStore,
+  ROLE_PRESETS,
+} from '../db/seed';
 import { syncEngine } from '../sync/syncEngine';
 import type {
   AppPage,
@@ -53,6 +58,8 @@ export interface ToastItem {
 
 interface AppContextValue {
   ready: boolean;
+  accountLoading: boolean;
+  needsOnboarding: boolean;
   authSession: AuthSession | null;
   setAuthSession: (s: AuthSession | null) => void;
   logoutAccount: () => Promise<void>;
@@ -93,7 +100,10 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
-const FALLBACK_SETTINGS = createDefaultSettings();
+const FALLBACK_SETTINGS = createBlankSettings({
+  storeName: 'Мой магазин',
+  onboardingCompleted: false,
+});
 const FALLBACK_STAFF: StaffMember = {
   id: 'stf_owner',
   name: 'Владелец',
@@ -108,6 +118,7 @@ const FALLBACK_STAFF: StaffMember = {
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
+  const [accountLoading, setAccountLoading] = useState(false);
   const [authSession, setAuthSessionState] = useState<AuthSession | null>(() => loadCachedSession());
   const [page, setPage] = useState<AppPage>('dashboard');
   const [activeStaffId, setActiveStaffId] = useState<string>(() => {
@@ -139,12 +150,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
-    let active = true;
-    ensureDatabaseInitialized().then(() => {
-      if (!active) return;
-      setReady(true);
-      void syncEngine.start();
-    });
+    setReady(true);
 
     const unsub = syncEngine.subscribe((snap) => setSyncState(snap));
 
@@ -163,7 +169,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           signedInAt: new Date().toISOString(),
         };
         saveCachedSession(syncedSession);
-        setAuthSessionState(syncedSession);
+        setAuthSessionState((prev) => (prev?.uid === syncedSession.uid ? prev : syncedSession));
       }
     });
 
@@ -182,7 +188,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
-      active = false;
       unsub();
       unsubFb();
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
@@ -190,7 +195,72 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const settings = useLiveQuery(() => db.settings.get('main'), []) || FALLBACK_SETTINGS;
+  // Strict per-account data isolation: switching accounts or creating a new account
+  // NEVER inherits demo data or another user's local records.
+  useEffect(() => {
+    if (!authSession) return;
+    let cancelled = false;
+
+    const prepareAccountStore = async () => {
+      const [ownerRec, existingSettings] = await Promise.all([
+        db.syncMeta.get('ownerUid'),
+        db.settings.get('main'),
+      ]);
+      const storedUid = typeof ownerRec?.value === 'string' ? ownerRec.value : null;
+
+      if (storedUid === authSession.uid && existingSettings) {
+        // Same user reopening app (online or offline) — instant local startup!
+        void syncEngine.start();
+        return;
+      }
+
+      // New user or different user on this browser — wipe previous local store cleanly
+      setAccountLoading(true);
+      try {
+        await clearAllBusinessTables();
+        await db.syncMeta.bulkPut([
+          { key: 'ownerUid', value: authSession.uid },
+          { key: 'lastSyncSeq', value: 0 },
+          { key: 'lastFirestoreUpdatedAt', value: null },
+          { key: 'lastSyncAt', value: null },
+        ]);
+
+        // If online, check cloud first in case this is a returning user signing in on a new device
+        if (typeof navigator !== 'undefined' && navigator.onLine) {
+          await syncEngine.pullFullSnapshot();
+        }
+
+        const afterPullSettings = await db.settings.get('main');
+        if (!afterPullSettings && !cancelled) {
+          // Brand-new account: create an empty workspace and launch Store Onboarding
+          await initializeCleanAccountStore({
+            uid: authSession.uid,
+            storeKey: authSession.storeKey,
+            ownerName: authSession.displayName || 'Владелец',
+            onboardingCompleted: false,
+          });
+        }
+        if (!cancelled) {
+          void syncEngine.start();
+        }
+      } finally {
+        if (!cancelled) {
+          setAccountLoading(false);
+        }
+      }
+    };
+
+    void prepareAccountStore();
+    return () => {
+      cancelled = true;
+    };
+  }, [authSession?.uid]);
+
+  const settingsRecord = useLiveQuery(() => db.settings.get('main'), []);
+  const settings = settingsRecord || FALLBACK_SETTINGS;
+  const needsOnboarding = Boolean(
+    authSession && !accountLoading && settingsRecord && settingsRecord.onboardingCompleted === false
+  );
   const products = useLiveQuery(() => db.products.toArray(), []) || [];
   const customers = useLiveQuery(() => db.customers.toArray(), []) || [];
   const suppliers = useLiveQuery(() => db.suppliers.toArray(), []) || [];
@@ -296,24 +366,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const setAuthSession = (session: AuthSession | null) => {
     saveCachedSession(session);
     setAuthSessionState(session);
-    if (session) {
-      void db.settings.get('main').then((s) => {
-        if (s && session.storeKey && s.syncConfig.storeKey !== session.storeKey) {
-          void db.settings.put({
-            ...s,
-            syncConfig: { ...s.syncConfig, storeKey: session.storeKey },
-          });
-        }
-      });
-      setTimeout(() => void syncEngine.syncNow(true), 400);
-    }
   };
 
   const logoutAccount = async () => {
     await firebaseSignOut();
     saveCachedSession(null);
     setAuthSessionState(null);
-    notify('Вы вышли из аккаунта. Локальная база осталась на устройстве.', 'info');
+    setPage('dashboard');
+    notify('Вы вышли из аккаунта', 'info');
   };
 
   const installPwa = async () => {
@@ -333,6 +393,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const value: AppContextValue = {
     ready,
+    accountLoading,
+    needsOnboarding,
     authSession,
     setAuthSession,
     logoutAccount,

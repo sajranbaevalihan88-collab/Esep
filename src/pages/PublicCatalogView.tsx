@@ -79,12 +79,12 @@ export function PublicCatalogView({ storeKey }: { storeKey: string }) {
   }
 
   return (
-    <div className="min-h-screen bg-[#f6f7f4] text-[#1d2a2a] pb-16">
-      <div className="bg-[#245d4c] text-white px-5 py-7">
+    <div className="min-h-screen bg-[#f8fafc] text-[#0f172a] pb-16">
+      <div className="bg-[#0f172a] text-white px-5 py-7">
         <div className="max-w-4xl mx-auto flex items-center justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#dcf2a5] mb-1">
-              <ShoppingBag className="w-4 h-4" /> ОНЛАЙН-КАТАЛОГ
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#38bdf8] mb-1">
+              <ShoppingBag className="w-4 h-4" /> КАТАЛОГ ТОВАРОВ
             </div>
             <h1 className="text-2xl font-extrabold">{store?.storeName || 'Каталог магазина'}</h1>
             {store?.catalogIntro && <p className="text-xs text-white/80 mt-1">{store.catalogIntro}</p>}
@@ -99,7 +99,7 @@ export function PublicCatalogView({ storeKey }: { storeKey: string }) {
       <div className="max-w-4xl mx-auto px-4 mt-6 space-y-6">
         {submittedOrder ? (
           <div className="dp-card p-8 text-center space-y-3">
-            <CheckCircle2 className="w-12 h-12 text-[#245d4c] mx-auto" />
+            <CheckCircle2 className="w-12 h-12 text-[#2563eb] mx-auto" />
             <h2 className="text-xl font-extrabold">Заказ {submittedOrder} отправлен!</h2>
             <p className="text-sm text-[var(--ink-soft)]">
               Менеджер увидит ваш заказ сразу после синхронизации и свяжется с вами.
@@ -121,7 +121,7 @@ export function PublicCatalogView({ storeKey }: { storeKey: string }) {
                       <div className="text-xs text-[var(--ink-muted)] mt-1">В наличии: {p.stock} {p.unit}</div>
                     </div>
                     <div className="flex items-center justify-between pt-2 border-t border-[var(--line)]">
-                      <div className="font-extrabold text-[#245d4c] tabular-nums">
+                      <div className="font-extrabold text-[#2563eb] tabular-nums">
                         {formatMoney(p.retailPrice)} <span className="text-xs font-normal">/{p.unit}</span>
                       </div>
                       {qty === 0 ? (
@@ -158,9 +158,9 @@ export function PublicCatalogView({ storeKey }: { storeKey: string }) {
               <form onSubmit={submitOrder} className="dp-card p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="font-bold text-base flex items-center gap-2">
-                    <ShoppingCart className="w-5 h-5 text-[#245d4c]" /> Оформление заказа ({cartItems.length} поз.)
+                    <ShoppingCart className="w-5 h-5 text-[#2563eb]" /> Оформление заказа ({cartItems.length} поз.)
                   </h2>
-                  <div className="text-lg font-extrabold text-[#245d4c]">{formatMoney(total)}</div>
+                  <div className="text-lg font-extrabold text-[#2563eb]">{formatMoney(total)}</div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <input className="dp-input" placeholder="Ваше имя *" value={buyerName} onChange={(e) => setBuyerName(e.target.value)} required />

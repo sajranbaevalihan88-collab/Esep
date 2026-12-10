@@ -81,10 +81,109 @@ export const ROLE_PRESETS: Record<UserRole, { labelRu: string; labelKy: string; 
   },
 };
 
+export const BUSINESS_CATEGORIES: Record<StoreSettings['businessType'], string[]> = {
+  stroy: [
+    'Цемент и сухие смеси',
+    'Металлопрокат',
+    'Гипсокартон и профили',
+    'Плитка и керамогранит',
+    'Краски и ЛКМ',
+    'Пиломатериалы',
+    'Кровля и утеплитель',
+    'Сантехника и трубы',
+    'Крепёж и расходники',
+  ],
+  shop: ['Основной товар', 'Аксессуары', 'Расходники', 'Новинки', 'Прочее'],
+  wholesale: ['Оптовые партии', 'Коробки / Упаковки', 'Ходовой товар', 'Прочее'],
+  grocery: ['Напитки', 'Молочные продукты', 'Бакалея', 'Хлеб и выпечка', 'Бытовая химия', 'Прочее'],
+  clothing: ['Верхняя одежда', 'Обувь', 'Джинсы и брюки', 'Футболки и кофты', 'Аксессуары'],
+  cafe: ['Горячие блюда', 'Напитки', 'Десерты', 'Закуски', 'Дополнительно'],
+};
+
+export function createBlankSettings(params: {
+  storeName: string;
+  businessType?: StoreSettings['businessType'];
+  phone?: string;
+  address?: string;
+  baseCurrency?: StoreSettings['baseCurrency'];
+  storeKey?: string;
+  ownerName?: string;
+  onboardingCompleted?: boolean;
+}): StoreSettings {
+  const now = nowLocalIso();
+  const bType = params.businessType || 'shop';
+  return {
+    id: 'main',
+    onboardingCompleted: params.onboardingCompleted ?? true,
+    storeName: params.storeName || 'Мой магазин',
+    businessType: bType,
+    phone: params.phone || '',
+    address: params.address || '',
+    baseCurrency: params.baseCurrency || 'KGS',
+    timezone: 'Asia/Bishkek',
+    fxRates: {
+      USD: 87.45,
+      RUB: 0.94,
+      updatedAt: now,
+    },
+    walletsOpening: {
+      cash: 0,
+      mbank: 0,
+      optima: 0,
+      odengi: 0,
+      card: 0,
+      usd_cash: 0,
+    },
+    paymentDetails: {
+      mbank: '',
+      optima: '',
+      odengi: '',
+      card: '',
+    },
+    invoiceSettings: {
+      sellerSignature: params.ownerName || 'Владелец',
+      sellerPhone: params.phone || '',
+      showDebtAfter: true,
+      showAddress: true,
+      showWeight: bType === 'stroy' || bType === 'wholesale',
+      showQr: true,
+      whatsappSaleTemplate:
+        'Здравствуйте, {клиент}! Накладная {номер} от {дата} ({магазин}).\nСумма: {сумма}\nОплачено: {оплачено}\nТекущий долг: {долг}\n\nРеквизиты MBank: {mbank}',
+      whatsappDebtTemplate:
+        'Здравствуйте, {клиент}! Напоминаем о задолженности в «{магазин}».\nСумма к оплате: {долг}.\nРеквизиты MBank: {mbank}.',
+    },
+    expenseCategories: [
+      'Аренда',
+      'Зарплата',
+      'Доставка и транспорт',
+      'Коммунальные услуги',
+      'Налоги и патент',
+      'Хозяйственные нужды',
+      'Прочее',
+    ],
+    productCategories: BUSINESS_CATEGORIES[bType] || BUSINESS_CATEGORIES.shop,
+    language: 'ru',
+    viewMode: 'full',
+    theme: 'light',
+    catalogEnabled: false,
+    catalogIntro: '',
+    syncConfig: {
+      enabled: true,
+      serverUrl: '',
+      storeKey: params.storeKey || 'default-store',
+      deviceName: 'Основное устройство',
+      autoSyncSeconds: 20,
+      simulatedOffline: false,
+    },
+    updatedAt: now,
+  };
+}
+
 export function createDefaultSettings(storeName = 'СтройБаза «Ала-Тоо»'): StoreSettings {
   const now = nowLocalIso();
   return {
     id: 'main',
+    onboardingCompleted: true,
     storeName,
     businessType: 'stroy',
     phone: '+996 555 240 810',
@@ -1178,27 +1277,7 @@ export async function seedDemoStore(preserveSyncConfig?: StoreSettings['syncConf
   );
 }
 
-export async function resetToBlankStore(storeName: string, ownerName: string): Promise<void> {
-  const now = nowLocalIso();
-  const prevSettings = await db.settings.get('main');
-  const freshSettings = createDefaultSettings(storeName || 'Мой магазин');
-  freshSettings.walletsOpening = { cash: 0, mbank: 0, optima: 0, odengi: 0, card: 0, usd_cash: 0 };
-  if (prevSettings?.syncConfig) {
-    freshSettings.syncConfig = { ...prevSettings.syncConfig };
-  }
-
-  const owner: StaffMember = {
-    id: 'stf_owner',
-    name: ownerName || 'Владелец',
-    phone: '',
-    role: 'owner',
-    pin: '1111',
-    active: true,
-    permissions: ROLE_PRESETS.owner.permissions,
-    createdAt: now,
-    updatedAt: now,
-  };
-
+export async function clearAllBusinessTables(): Promise<void> {
   await db.transaction(
     'rw',
     [
@@ -1215,7 +1294,6 @@ export async function resetToBlankStore(storeName: string, ownerName: string): P
       db.cashDayCloses,
       db.auditLogs,
       db.syncOutbox,
-      db.syncMeta,
     ],
     async () => {
       await Promise.all([
@@ -1233,18 +1311,98 @@ export async function resetToBlankStore(storeName: string, ownerName: string): P
         db.auditLogs.clear(),
         db.syncOutbox.clear(),
       ]);
-      await db.syncMeta.put({ key: 'lastSyncSeq', value: 0 });
-      await db.settings.put(freshSettings);
-      await db.staff.put(owner);
-      await enqueueOutbox('settings', freshSettings.id, 'upsert', freshSettings, now);
-      await enqueueOutbox('staff', owner.id, 'upsert', owner, now);
     }
   );
 }
 
+export async function initializeCleanAccountStore(params: {
+  uid: string;
+  storeKey: string;
+  ownerName: string;
+  storeName?: string;
+  businessType?: StoreSettings['businessType'];
+  phone?: string;
+  baseCurrency?: StoreSettings['baseCurrency'];
+  onboardingCompleted?: boolean;
+}): Promise<void> {
+  const now = nowLocalIso();
+  const settings = createBlankSettings({
+    storeName: params.storeName || 'Мой магазин',
+    businessType: params.businessType || 'shop',
+    phone: params.phone || '',
+    baseCurrency: params.baseCurrency || 'KGS',
+    storeKey: params.storeKey,
+    ownerName: params.ownerName,
+    onboardingCompleted: params.onboardingCompleted ?? false,
+  });
+
+  const owner: StaffMember = {
+    id: 'stf_owner',
+    name: params.ownerName || 'Владелец',
+    phone: params.phone || '',
+    role: 'owner',
+    pin: '1111',
+    active: true,
+    permissions: ROLE_PRESETS.owner.permissions,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await clearAllBusinessTables();
+  await db.transaction('rw', [db.settings, db.staff, db.syncOutbox, db.syncMeta], async () => {
+    await db.syncMeta.bulkPut([
+      { key: 'ownerUid', value: params.uid },
+      { key: 'lastSyncSeq', value: 0 },
+      { key: 'lastFirestoreUpdatedAt', value: null },
+    ]);
+    await db.settings.put(settings);
+    await db.staff.put(owner);
+    if (params.onboardingCompleted) {
+      await enqueueOutbox('settings', settings.id, 'upsert', settings, now);
+      await enqueueOutbox('staff', owner.id, 'upsert', owner, now);
+    }
+  });
+}
+
+export async function resetToBlankStore(storeName: string, ownerName: string): Promise<void> {
+  const now = nowLocalIso();
+  const prevSettings = await db.settings.get('main');
+  const freshSettings = createBlankSettings({
+    storeName: storeName || 'Мой магазин',
+    businessType: prevSettings?.businessType || 'shop',
+    phone: prevSettings?.phone || '',
+    baseCurrency: prevSettings?.baseCurrency || 'KGS',
+    storeKey: prevSettings?.syncConfig?.storeKey || 'default-store',
+    ownerName: ownerName || 'Владелец',
+    onboardingCompleted: true,
+  });
+
+  const owner: StaffMember = {
+    id: 'stf_owner',
+    name: ownerName || 'Владелец',
+    phone: prevSettings?.phone || '',
+    role: 'owner',
+    pin: '1111',
+    active: true,
+    permissions: ROLE_PRESETS.owner.permissions,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await clearAllBusinessTables();
+  await db.transaction('rw', [db.settings, db.staff, db.syncOutbox, db.syncMeta], async () => {
+    await db.syncMeta.bulkPut([
+      { key: 'lastSyncSeq', value: 0 },
+      { key: 'lastFirestoreUpdatedAt', value: null },
+    ]);
+    await db.settings.put(freshSettings);
+    await db.staff.put(owner);
+    await enqueueOutbox('settings', freshSettings.id, 'upsert', freshSettings, now);
+    await enqueueOutbox('staff', owner.id, 'upsert', owner, now);
+  });
+}
+
 export async function ensureDatabaseInitialized(): Promise<void> {
-  const existing = await db.settings.get('main');
-  if (!existing) {
-    await seedDemoStore();
-  }
+  // Never auto-seed fake demo records for real user accounts.
+  // Store initialization happens cleanly per authenticated user in AppContext.
 }

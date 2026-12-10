@@ -14,12 +14,12 @@ function offlinePwaPlugin(): Plugin {
 
       // 1. Write Web App Manifest
       const manifest = {
-        name: 'Esep — Умный офлайн-учёт для бизнеса',
+        name: 'Esep — Учёт продаж, склада и финансов',
         short_name: 'Esep',
         description:
-          'Продажи, склад, долги, сметы и мультикасса — работает 100% без интернета с автосинхронизацией при подключении к сети',
-        theme_color: '#1e5948',
-        background_color: '#f6f7f4',
+          'Учёт продаж, склада, долгов, смет и кассы для бизнеса.',
+        theme_color: '#2563EB',
+        background_color: '#f8fafc',
         display: 'standalone',
         orientation: 'any',
         start_url: '/',

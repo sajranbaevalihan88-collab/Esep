@@ -28,7 +28,6 @@ export function CommandPalette() {
     setPage,
     setQuickModal,
     triggerSync,
-    toggleSimulatedOffline,
     syncState,
   } = useApp();
 
@@ -83,20 +82,13 @@ export function CommandPalette() {
       },
       {
         id: 'act_sync',
-        title: 'Синхронизировать с сервером сейчас',
-        sub: `В очереди: ${syncState.pendingCount} изменений`,
+        title: 'Синхронизировать данные',
+        sub: syncState.pendingCount > 0 ? `Не отправлено: ${syncState.pendingCount}` : 'Обновить данные из облака',
         icon: RefreshCw,
         run: () => void triggerSync(false),
       },
-      {
-        id: 'act_offline',
-        title: syncState.simulatedOffline ? 'Выключить офлайн-симуляцию' : 'Включить офлайн-режим (тест)',
-        sub: 'Проверить работу без интернета',
-        icon: CloudOff,
-        run: () => void toggleSimulatedOffline(),
-      },
     ],
-    [setPage, setQuickModal, syncState.pendingCount, syncState.simulatedOffline, toggleSimulatedOffline, triggerSync]
+    [setPage, setQuickModal, syncState.pendingCount, triggerSync]
   );
 
   const matchedProducts = useMemo(() => {

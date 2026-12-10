@@ -2,22 +2,22 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownLeft,
+  ArrowRight,
   ArrowUpRight,
   BellRing,
   Boxes,
   Calculator,
   CheckCircle2,
-  Cloud,
-  CloudOff,
   CreditCard,
   PackageCheck,
+  Plus,
   Printer,
   Receipt,
-  RefreshCw,
   ShoppingBag,
   ShoppingCart,
   TrendingUp,
   Truck,
+  Users,
   Wallet,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -46,14 +46,10 @@ export function DashboardPage() {
     transactions,
     orders,
     currentStaff,
-    syncState,
-    triggerSync,
-    toggleSimulatedOffline,
     updateSettings,
     setPage,
     setQuickModal,
     setPrintPayload,
-    setPosPrefill,
     notify,
     tr,
   } = useApp();
@@ -97,9 +93,7 @@ export function DashboardPage() {
       (tx) => !tx.voided && tx.type === 'sale' && (tx.deliveryStatus === 'partial' || tx.deliveryStatus === 'stored')
     );
     const newOrders = orders.filter((o) => o.status === 'new');
-    const recentTx = [...transactions]
-      .sort((a, b) => b.date.localeCompare(a.date))
-      .slice(0, 8);
+    const recentTx = [...transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
 
     return {
       todayMetrics,
@@ -129,43 +123,29 @@ export function DashboardPage() {
   const confirmDeliver = async () => {
     if (!deliverModalTx) return;
     await deliverStoredItemsAtomic(deliverModalTx.id, deliverCounts, currentStaff);
-    notify(`Отгрузка по накладной ${deliverModalTx.number} зафиксирована!`);
+    notify(`Отгрузка по накладной ${deliverModalTx.number} зафиксирована`);
     setDeliverModalTx(null);
   };
 
-  // SIMPLE VIEW MODE
+  const isBrandNewStore = products.length === 0 && transactions.length === 0;
+
   if (settings.viewMode === 'simple') {
     return (
       <div className="max-w-3xl mx-auto space-y-5">
-        <div className="dp-card p-6 bg-gradient-to-br from-[#1f4e40] to-[#2a6b57] text-white border-none">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 text-[#dcf2a5] text-xs font-semibold mb-3">
-                {syncState.simulatedOffline || !syncState.isOnline ? (
-                  <>
-                    <CloudOff className="w-3.5 h-3.5" /> Офлайн · всё сохраняется локально
-                  </>
-                ) : (
-                  <>
-                    <Cloud className="w-3.5 h-3.5" /> Онлайн · синхронизация активна
-                  </>
-                )}
-              </div>
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-                Салам! {settings.storeName}
-              </h1>
-              <p className="text-white/80 text-sm mt-1">
-                Сегодня продано на <strong>{formatMoney(metrics.todayMetrics.salesTotalKgs)}</strong> · В кассе{' '}
-                <strong>{formatMoney(metrics.wallets.cash)}</strong>
-              </p>
-            </div>
-            <button
-              onClick={() => void updateSettings({ viewMode: 'full' })}
-              className="px-3.5 py-2 rounded-xl bg-[#dcf2a5] text-[#1a483a] text-xs font-bold hover:brightness-95 shrink-0 cursor-pointer"
-            >
-              Полный вид →
-            </button>
+        <div className="dp-card p-6 flex items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-extrabold tracking-tight">{settings.storeName}</h1>
+            <p className="text-sm text-[var(--ink-soft)] mt-1">
+              Сегодня продано: <strong>{formatMoney(metrics.todayMetrics.salesTotalKgs)}</strong> · В кассе:{' '}
+              <strong>{formatMoney(metrics.wallets.cash)}</strong>
+            </p>
           </div>
+          <button
+            onClick={() => void updateSettings({ viewMode: 'full' })}
+            className="px-3.5 py-2 dp-btn-secondary text-xs font-semibold shrink-0"
+          >
+            Полный вид →
+          </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -173,19 +153,19 @@ export function DashboardPage() {
             onClick={() => setPage('pos')}
             className="dp-card p-6 text-left bg-[var(--green)] text-white border-none hover:brightness-105 transition cursor-pointer"
           >
-            <div className="w-12 h-12 rounded-2xl bg-white/15 flex items-center justify-center mb-4">
-              <ShoppingCart className="w-6 h-6 text-[#dcf2a5]" />
+            <div className="w-11 h-11 rounded-2xl bg-white/15 flex items-center justify-center mb-4">
+              <ShoppingCart className="w-5 h-5 text-white" />
             </div>
-            <div className="text-lg font-extrabold">{tr('btn_new_sale')}</div>
-            <div className="text-xs text-white/75 mt-1">Наличные, перевод или в долг — работает без интернета</div>
+            <div className="text-lg font-bold">{tr('btn_new_sale')}</div>
+            <div className="text-xs text-white/80 mt-1">Наличные, перевод или в долг</div>
           </button>
 
           <button
             onClick={() => setQuickModal({ kind: 'payment_in' })}
             className="dp-card p-6 text-left hover:border-[var(--green)] transition cursor-pointer"
           >
-            <div className="w-12 h-12 rounded-2xl bg-[var(--green-soft)] text-[var(--green)] flex items-center justify-center mb-4">
-              <CreditCard className="w-6 h-6" />
+            <div className="w-11 h-11 rounded-2xl bg-[var(--green-soft)] text-[var(--green)] flex items-center justify-center mb-4">
+              <CreditCard className="w-5 h-5" />
             </div>
             <div className="text-lg font-bold">{tr('btn_receive_payment')}</div>
             <div className="text-xs text-[var(--ink-muted)] mt-1">
@@ -197,12 +177,12 @@ export function DashboardPage() {
             onClick={() => setPage('remind')}
             className="dp-card p-6 text-left hover:border-[var(--green)] transition cursor-pointer"
           >
-            <div className="w-12 h-12 rounded-2xl bg-[var(--warn-bg)] text-[var(--warn-ink)] flex items-center justify-center mb-4">
-              <BellRing className="w-6 h-6" />
+            <div className="w-11 h-11 rounded-2xl bg-[var(--warn-bg)] text-[var(--warn-ink)] flex items-center justify-center mb-4">
+              <BellRing className="w-5 h-5" />
             </div>
             <div className="text-lg font-bold">{tr('btn_remind_debt')}</div>
             <div className="text-xs text-[var(--ink-muted)] mt-1">
-              {metrics.overdueCount > 0 ? `Просрочено: ${metrics.overdueCount} клиентов` : 'Отправить в WhatsApp за 1 клик'}
+              {metrics.overdueCount > 0 ? `Просрочено: ${metrics.overdueCount}` : 'Отправить в WhatsApp'}
             </div>
           </button>
         </div>
@@ -214,7 +194,7 @@ export function DashboardPage() {
           </button>
           <button onClick={() => setQuickModal({ kind: 'expense' })} className="dp-card p-4 text-left hover:bg-[var(--surface-hover)] cursor-pointer">
             <Receipt className="w-5 h-5 text-[var(--warn-ink)] mb-2" />
-            <div className="text-sm font-semibold">Записать расход</div>
+            <div className="text-sm font-semibold">Расход</div>
           </button>
           <button onClick={() => setPage('stock')} className="dp-card p-4 text-left hover:bg-[var(--surface-hover)] cursor-pointer">
             <Boxes className="w-5 h-5 text-[var(--green)] mb-2" />
@@ -222,7 +202,7 @@ export function DashboardPage() {
           </button>
           <button onClick={() => setPage('cashbox')} className="dp-card p-4 text-left hover:bg-[var(--surface-hover)] cursor-pointer">
             <Wallet className="w-5 h-5 text-[var(--green)] mb-2" />
-            <div className="text-sm font-semibold">Касса и Итог</div>
+            <div className="text-sm font-semibold">Касса</div>
           </button>
         </div>
       </div>
@@ -230,76 +210,108 @@ export function DashboardPage() {
   }
 
   const maxChartVal = Math.max(1000, ...metrics.dailySeries.map((d) => Math.max(d.sales, d.profit)));
+  const hasAlerts =
+    metrics.overdueCount > 0 ||
+    metrics.analytics.reorderList.length > 0 ||
+    metrics.newOrders.length > 0 ||
+    metrics.partialDeliveries.length > 0;
 
   return (
     <div className="space-y-5">
-      {/* Hero Bar & Quick Actions */}
-      <div className="dp-card p-5 bg-gradient-to-r from-[#1f4e40] via-[#245d4c] to-[#2c6e59] text-white border-none">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      {/* Clean Page Header & Quick Actions */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight">{settings.storeName}</h1>
+          <p className="text-xs text-[var(--ink-muted)] mt-0.5 capitalize">
+            {new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => setPage('pos')}
+            className="px-4 py-2.5 dp-btn-primary text-sm flex items-center gap-2 shadow-xs"
+          >
+            <Plus className="w-4 h-4" />
+            {tr('btn_new_sale')}
+          </button>
+          <button
+            onClick={() => setQuickModal({ kind: 'payment_in' })}
+            className="px-3.5 py-2.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
+          >
+            <CreditCard className="w-4 h-4 text-[var(--green)]" />
+            Оплата
+          </button>
+          <button
+            onClick={() => setQuickModal({ kind: 'purchase' })}
+            className="px-3.5 py-2.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Truck className="w-4 h-4 text-[var(--green)]" />
+            Приход
+          </button>
+          <button
+            onClick={() => setQuickModal({ kind: 'expense' })}
+            className="px-3.5 py-2.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Receipt className="w-4 h-4 text-[var(--danger-ink)]" />
+            Расход
+          </button>
+          <button
+            onClick={() => setPage('quotes')}
+            className="px-3.5 py-2.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
+          >
+            <Calculator className="w-4 h-4 text-[var(--ink-soft)]" />
+            Смета
+          </button>
+        </div>
+      </div>
+
+      {/* First-Time Clean Store Getting Started Strip */}
+      {isBrandNewStore && (
+        <div className="dp-card p-5 border-[var(--green-border)] bg-[var(--green-wash)] space-y-4">
           <div>
-            <div className="flex flex-wrap items-center gap-2 mb-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 text-[#dcf2a5] text-[11px] font-bold">
-                {syncState.simulatedOffline || !syncState.isOnline || !syncState.serverReachable ? (
-                  <>
-                    <CloudOff className="w-3.5 h-3.5" />
-                    Офлайн-хранилище активно · очередь: {syncState.pendingCount}
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    Синхронизировано с сервером · seq #{syncState.lastSyncSeq}
-                  </>
-                )}
-              </span>
-              <span className="text-xs text-white/75">
-                {new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })}
-              </span>
-            </div>
-            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">{settings.storeName}</h1>
-            <p className="text-xs sm:text-sm text-white/80 mt-0.5">
-              Все операции сохраняются мгновенно без интернета и синхронизируются при подключении к сети.
+            <h2 className="font-bold text-base">С чего начать работу</h2>
+            <p className="text-xs text-[var(--ink-soft)] mt-0.5">
+              Ваш магазин создан и пуст. Добавьте первые позиции и проведите первую продажу.
             </p>
           </div>
-
-          <div className="flex flex-wrap gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <button
+              onClick={() => setPage('stock')}
+              className="p-4 rounded-xl bg-[var(--card)] border border-[var(--line)] hover:border-[var(--green)] text-left flex items-center justify-between gap-3 transition cursor-pointer"
+            >
+              <div>
+                <div className="text-xs font-bold text-[var(--green)]">Шаг 1</div>
+                <div className="text-sm font-bold mt-0.5">Добавить товары</div>
+                <div className="text-xs text-[var(--ink-muted)] mt-0.5">Вручную или из Excel</div>
+              </div>
+              <Boxes className="w-5 h-5 text-[var(--green)] shrink-0" />
+            </button>
+            <button
+              onClick={() => setPage('customers')}
+              className="p-4 rounded-xl bg-[var(--card)] border border-[var(--line)] hover:border-[var(--green)] text-left flex items-center justify-between gap-3 transition cursor-pointer"
+            >
+              <div>
+                <div className="text-xs font-bold text-[var(--green)]">Шаг 2</div>
+                <div className="text-sm font-bold mt-0.5">Добавить клиентов</div>
+                <div className="text-xs text-[var(--ink-muted)] mt-0.5">Контакты и текущие долги</div>
+              </div>
+              <Users className="w-5 h-5 text-[var(--green)] shrink-0" />
+            </button>
             <button
               onClick={() => setPage('pos')}
-              className="px-4 py-2.5 rounded-xl bg-[#dcf2a5] text-[#1a483a] text-sm font-extrabold flex items-center gap-2 hover:brightness-95 shadow-sm cursor-pointer"
+              className="p-4 rounded-xl bg-[var(--card)] border border-[var(--line)] hover:border-[var(--green)] text-left flex items-center justify-between gap-3 transition cursor-pointer"
             >
-              <ShoppingCart className="w-4 h-4" />
-              {tr('btn_new_sale')}
-            </button>
-            <button
-              onClick={() => setQuickModal({ kind: 'payment_in' })}
-              className="px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-            >
-              <CreditCard className="w-4 h-4" />
-              Оплата
-            </button>
-            <button
-              onClick={() => setQuickModal({ kind: 'purchase' })}
-              className="px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-            >
-              <Truck className="w-4 h-4" />
-              Приход
-            </button>
-            <button
-              onClick={() => setQuickModal({ kind: 'expense' })}
-              className="px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-            >
-              <Receipt className="w-4 h-4" />
-              Расход
-            </button>
-            <button
-              onClick={() => setPage('quotes')}
-              className="px-3.5 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-            >
-              <Calculator className="w-4 h-4" />
-              Смета
+              <div>
+                <div className="text-xs font-bold text-[var(--green)]">Шаг 3</div>
+                <div className="text-sm font-bold mt-0.5">Первая продажа</div>
+                <div className="text-xs text-[var(--ink-muted)] mt-0.5">С чеком и накладной</div>
+              </div>
+              <ArrowRight className="w-5 h-5 text-[var(--green)] shrink-0" />
             </button>
           </div>
         </div>
-      </div>
+      )}
 
       {/* 6 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
@@ -308,7 +320,7 @@ export function DashboardPage() {
           value={formatMoney(metrics.todayMetrics.salesTotalKgs)}
           sub={`Чеков: ${metrics.todayMetrics.salesCount} · В долг: ${formatMoney(metrics.todayMetrics.salesCreditKgs)}`}
           icon={TrendingUp}
-          tone="green"
+          tone="blue"
           onClick={() => setPage('transactions')}
         />
         <KpiCard
@@ -316,7 +328,7 @@ export function DashboardPage() {
           value={formatMoney(metrics.totalCashAndBankKgs)}
           sub={`Нал: ${formatMoney(metrics.wallets.cash)} · MBank: ${formatMoney(metrics.wallets.mbank)}`}
           icon={Wallet}
-          tone="green"
+          tone="blue"
           onClick={() => setPage('cashbox')}
         />
         <KpiCard
@@ -324,8 +336,8 @@ export function DashboardPage() {
           value={formatMoney(metrics.totalCustomerDebtKgs)}
           sub={
             metrics.overdueCount > 0
-              ? `Просрочено у ${metrics.overdueCount} клиентов!`
-              : 'Все долги в пределах срока'
+              ? `Просрочено у ${metrics.overdueCount} клиентов`
+              : 'Просрочек нет'
           }
           icon={ArrowDownLeft}
           tone={metrics.overdueCount > 0 ? 'danger' : 'neutral'}
@@ -334,7 +346,7 @@ export function DashboardPage() {
         <KpiCard
           title={tr('kpi_supplier_debt')}
           value={formatMoney(metrics.totalSupplierDebtKgs)}
-          sub={`Поставщиков: ${suppliers.length} (KGS / USD / RUB)`}
+          sub={`Поставщиков: ${suppliers.length}`}
           icon={ArrowUpRight}
           tone="warn"
           onClick={() => setPage('suppliers')}
@@ -345,14 +357,14 @@ export function DashboardPage() {
             value={formatMoney(metrics.todayMetrics.netProfitKgs)}
             sub={`Валовая: ${formatMoney(metrics.todayMetrics.grossProfitKgs)} · Расходы: ${formatMoney(metrics.todayMetrics.expensesKgs)}`}
             icon={CheckCircle2}
-            tone={metrics.todayMetrics.netProfitKgs >= 0 ? 'green' : 'danger'}
+            tone={metrics.todayMetrics.netProfitKgs >= 0 ? 'success' : 'danger'}
             onClick={() => setPage('analytics')}
           />
         ) : (
           <KpiCard
             title="Расходы сегодня"
             value={formatMoney(metrics.todayMetrics.expensesKgs)}
-            sub="Скрыто по роли: прибыль видит владелец"
+            sub="Все операционные расходы"
             icon={Receipt}
             tone="neutral"
             onClick={() => setPage('cashbox')}
@@ -361,191 +373,173 @@ export function DashboardPage() {
         <KpiCard
           title={tr('kpi_stock_value')}
           value={formatMoney(metrics.analytics.totalInventoryRetailKgs)}
-          sub={`По закупке: ${formatMoney(metrics.analytics.totalInventoryCostKgs)} · Мало: ${metrics.analytics.reorderList.length} поз.`}
+          sub={`Закупка: ${formatMoney(metrics.analytics.totalInventoryCostKgs)} · Мало: ${metrics.analytics.reorderList.length}`}
           icon={Boxes}
           tone={metrics.analytics.reorderList.length > 0 ? 'warn' : 'neutral'}
           onClick={() => setPage('stock')}
         />
       </div>
 
-      {/* Main Middle Grid: 14-Day Chart + Smart Offline Alerts */}
+      {/* Main Middle Grid: 14-Day Chart + Actionable Alerts */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 min-w-0">
-        {/* 14-Day Revenue & Profit Chart */}
         <div className="xl:col-span-2 dp-card p-5 min-w-0 overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
-              <h2 className="font-bold text-base">Динамика продаж и прибыли (14 дней)</h2>
-              <p className="text-xs text-[var(--ink-muted)]">Мгновенный локальный расчёт из IndexedDB</p>
+              <h2 className="font-bold text-base">Динамика за 14 дней</h2>
+              <p className="text-xs text-[var(--ink-muted)]">Выручка и чистая прибыль по дням</p>
             </div>
             <div className="flex items-center gap-3 text-xs">
               <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm bg-[var(--green)]" /> Выручка
+                <span className="w-2.5 h-2.5 rounded-sm bg-[#2563eb]" /> Выручка
               </span>
               {currentStaff.permissions.canViewCostProfit && (
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-sm bg-[#84aa68]" /> Чистая прибыль
+                  <span className="w-2.5 h-2.5 rounded-sm bg-[#38bdf8]" /> Прибыль
                 </span>
               )}
             </div>
           </div>
 
           <div className="overflow-x-auto">
-          <div className="h-[210px] min-w-[320px] flex items-end gap-1 sm:gap-2 pt-6 pb-1 relative">
-            {metrics.dailySeries.map((day, idx) => {
-              const salesH = Math.max(4, Math.round((day.sales / maxChartVal) * 155));
-              const profitH = Math.max(2, Math.round((Math.max(0, day.profit) / maxChartVal) * 155));
-              const isHovered = hoveredDay === idx;
-              return (
-                <div
-                  key={day.date}
-                  onMouseEnter={() => setHoveredDay(idx)}
-                  onMouseLeave={() => setHoveredDay(null)}
-                  className="flex-1 flex flex-col items-center justify-end h-full relative group"
-                >
-                  {isHovered && (
-                    <div className="absolute -top-2 z-10 px-2.5 py-1.5 rounded-lg bg-[#1d2a2a] text-white text-[11px] whitespace-nowrap shadow-lg pointer-events-none">
-                      <div className="font-bold">{day.label}</div>
-                      <div>Выручка: {formatMoney(day.sales)}</div>
+            <div className="h-[210px] min-w-[320px] flex items-end gap-1 sm:gap-2 pt-6 pb-1 relative">
+              {metrics.dailySeries.map((day, idx) => {
+                const salesH = Math.max(4, Math.round((day.sales / maxChartVal) * 155));
+                const profitH = Math.max(2, Math.round((Math.max(0, day.profit) / maxChartVal) * 155));
+                const isHovered = hoveredDay === idx;
+                return (
+                  <div
+                    key={day.date}
+                    onMouseEnter={() => setHoveredDay(idx)}
+                    onMouseLeave={() => setHoveredDay(null)}
+                    className="flex-1 flex flex-col items-center justify-end h-full relative group"
+                  >
+                    {isHovered && (
+                      <div className="absolute -top-2 z-10 px-2.5 py-1.5 rounded-lg bg-[#0f172a] text-white text-[11px] whitespace-nowrap shadow-lg pointer-events-none">
+                        <div className="font-bold">{day.label}</div>
+                        <div>Выручка: {formatMoney(day.sales)}</div>
+                        {currentStaff.permissions.canViewCostProfit && (
+                          <div>Прибыль: {formatMoney(day.profit)}</div>
+                        )}
+                      </div>
+                    )}
+                    <div className="w-full flex items-end justify-center gap-0.5 sm:gap-1 flex-1">
+                      <div
+                        style={{ height: `${salesH}px` }}
+                        className={`w-full max-w-[18px] rounded-t-md transition-all ${
+                          isHovered ? 'bg-[#1d4ed8]' : 'bg-[#2563eb]/85'
+                        }`}
+                      />
                       {currentStaff.permissions.canViewCostProfit && (
-                        <div>Прибыль: {formatMoney(day.profit)}</div>
+                        <div
+                          style={{ height: `${profitH}px` }}
+                          className="w-full max-w-[10px] rounded-t-md bg-[#38bdf8]"
+                        />
                       )}
                     </div>
-                  )}
-                  <div className="w-full flex items-end justify-center gap-0.5 sm:gap-1 flex-1">
-                    <div
-                      style={{ height: `${salesH}px` }}
-                      className={`w-full max-w-[18px] rounded-t-md transition-all ${
-                        isHovered ? 'bg-[var(--green-hover)]' : 'bg-[var(--green)]/85'
-                      }`}
-                    />
-                    {currentStaff.permissions.canViewCostProfit && (
-                      <div
-                        style={{ height: `${profitH}px` }}
-                        className="w-full max-w-[10px] rounded-t-md bg-[#84aa68] opacity-85"
-                      />
-                    )}
+                    <span className="text-[9px] sm:text-[10px] text-[var(--ink-muted)] mt-1.5 tabular-nums">
+                      {day.label.slice(0, 2)}
+                    </span>
                   </div>
-                  <span className="text-[9px] sm:text-[10px] text-[var(--ink-muted)] mt-1.5 tabular-nums">
-                    {day.label.slice(0, 2)}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        {/* Smart Offline Assistant / Alerts */}
+        {/* Actionable Alerts */}
         <div className="dp-card p-5 flex flex-col justify-between space-y-4">
           <div>
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="font-bold text-base">Умные подсказки (офлайн)</h2>
-              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[var(--green-soft)] text-[var(--green)]">
-                0 мс · без лимита
-              </span>
-            </div>
+            <h2 className="font-bold text-base mb-3">Требует внимания</h2>
 
-            <div className="space-y-2.5 text-xs">
-              {metrics.overdueCount > 0 && (
-                <button
-                  onClick={() => setPage('remind')}
-                  className="w-full p-3 rounded-xl bg-[var(--danger-bg)] text-[var(--danger-ink)] flex items-start gap-2.5 text-left hover:brightness-97 cursor-pointer"
-                >
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="font-bold">Просрочены долги ({metrics.overdueCount})</div>
-                    <div className="opacity-85 mt-0.5">Нажмите, чтобы отправить вежливое напоминание в WhatsApp</div>
-                  </div>
-                </button>
-              )}
-
-              {metrics.analytics.reorderList.length > 0 && (
-                <button
-                  onClick={() => setPage('stock')}
-                  className="w-full p-3 rounded-xl bg-[var(--warn-bg)] text-[var(--warn-ink)] flex items-start gap-2.5 text-left hover:brightness-97 cursor-pointer"
-                >
-                  <Boxes className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="font-bold">
-                      Заканчивается {metrics.analytics.reorderList.length} товаров
-                    </div>
-                    <div className="opacity-85 mt-0.5">
-                      {metrics.analytics.reorderList
-                        .slice(0, 2)
-                        .map((r) => r.product.name.split(' ')[0])
-                        .join(', ')}{' '}
-                      — готово к заказу поставщику
-                    </div>
-                  </div>
-                </button>
-              )}
-
-              {metrics.newOrders.length > 0 && (
-                <button
-                  onClick={() => setPage('catalog')}
-                  className="w-full p-3 rounded-xl bg-[var(--green-soft)] text-[var(--green)] flex items-start gap-2.5 text-left hover:brightness-97 cursor-pointer"
-                >
-                  <ShoppingBag className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="font-bold">Новые заказы с витрины ({metrics.newOrders.length})</div>
-                    <div className="opacity-85 mt-0.5">Можно перевести в продажу за 1 клик</div>
-                  </div>
-                </button>
-              )}
-
-              {metrics.partialDeliveries.length > 0 && (
-                <div className="p-3 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] space-y-2">
-                  <div className="flex items-center gap-1.5 font-bold text-[var(--ink)]">
-                    <PackageCheck className="w-4 h-4 text-[var(--green)]" />
-                    Оплачено, на хранении ({metrics.partialDeliveries.length})
-                  </div>
-                  {metrics.partialDeliveries.slice(0, 2).map((tx) => {
-                    const pendingItem = tx.items.find((i) => (i.deliveredQty ?? i.qty) < i.qty);
-                    return (
-                      <div key={tx.id} className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="truncate">
-                          <strong>{tx.customerName}</strong> ·{' '}
-                          {pendingItem
-                            ? `ост. ${formatNumber(pendingItem.qty - (pendingItem.deliveredQty ?? 0))} ${pendingItem.unit}`
-                            : tx.number}
-                        </span>
-                        <button
-                          onClick={() => openDeliverModal(tx)}
-                          className="px-2 py-1 rounded-lg bg-[var(--green)] text-white font-semibold shrink-0 cursor-pointer"
-                        >
-                          Отгрузить
-                        </button>
-                      </div>
-                    );
-                  })}
+            {!hasAlerts ? (
+              <div className="p-6 rounded-xl bg-[var(--surface-soft)] text-center space-y-1.5">
+                <CheckCircle2 className="w-7 h-7 text-[var(--success-ink)] mx-auto opacity-80" />
+                <div className="text-sm font-semibold">Всё в порядке</div>
+                <div className="text-xs text-[var(--ink-muted)]">
+                  Просроченных долгов и критических остатков нет
                 </div>
-              )}
-            </div>
-          </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5 text-xs">
+                {metrics.overdueCount > 0 && (
+                  <button
+                    onClick={() => setPage('remind')}
+                    className="w-full p-3 rounded-xl bg-[var(--danger-bg)] text-[var(--danger-ink)] flex items-start gap-2.5 text-left hover:brightness-97 cursor-pointer"
+                  >
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-bold">Просроченные долги ({metrics.overdueCount})</div>
+                      <div className="opacity-85 mt-0.5">Отправить напоминание в WhatsApp</div>
+                    </div>
+                  </button>
+                )}
 
-          {/* Sync mini control */}
-          <div className="pt-3 border-t border-[var(--line)] flex items-center justify-between gap-2">
-            <button
-              onClick={() => void toggleSimulatedOffline()}
-              className="text-xs font-semibold text-[var(--ink-soft)] hover:text-[var(--ink)] flex items-center gap-1 cursor-pointer"
-            >
-              <CloudOff className="w-3.5 h-3.5" />
-              {syncState.simulatedOffline ? 'Вернуть онлайн' : 'Проверить офлайн'}
-            </button>
-            <button
-              onClick={() => void triggerSync(false)}
-              className="px-3 py-1.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${syncState.syncing ? 'animate-spin' : ''}`} />
-              Синхр. ({syncState.pendingCount})
-            </button>
+                {metrics.analytics.reorderList.length > 0 && (
+                  <button
+                    onClick={() => setPage('stock')}
+                    className="w-full p-3 rounded-xl bg-[var(--warn-bg)] text-[var(--warn-ink)] flex items-start gap-2.5 text-left hover:brightness-97 cursor-pointer"
+                  >
+                    <Boxes className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-bold">Заканчивается {metrics.analytics.reorderList.length} товаров</div>
+                      <div className="opacity-85 mt-0.5">
+                        {metrics.analytics.reorderList
+                          .slice(0, 2)
+                          .map((r) => r.product.name.split(' ')[0])
+                          .join(', ')}
+                      </div>
+                    </div>
+                  </button>
+                )}
+
+                {metrics.newOrders.length > 0 && (
+                  <button
+                    onClick={() => setPage('catalog')}
+                    className="w-full p-3 rounded-xl bg-[var(--green-soft)] text-[var(--green)] flex items-start gap-2.5 text-left hover:brightness-97 cursor-pointer"
+                  >
+                    <ShoppingBag className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-bold">Новые заказы ({metrics.newOrders.length})</div>
+                      <div className="opacity-85 mt-0.5">Оформить в продажу</div>
+                    </div>
+                  </button>
+                )}
+
+                {metrics.partialDeliveries.length > 0 && (
+                  <div className="p-3 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] space-y-2">
+                    <div className="flex items-center gap-1.5 font-bold text-[var(--ink)]">
+                      <PackageCheck className="w-4 h-4 text-[var(--green)]" />
+                      На хранении ({metrics.partialDeliveries.length})
+                    </div>
+                    {metrics.partialDeliveries.slice(0, 2).map((tx) => {
+                      const pendingItem = tx.items.find((i) => (i.deliveredQty ?? i.qty) < i.qty);
+                      return (
+                        <div key={tx.id} className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="truncate">
+                            <strong>{tx.customerName}</strong> ·{' '}
+                            {pendingItem
+                              ? `ост. ${formatNumber(pendingItem.qty - (pendingItem.deliveredQty ?? 0))} ${pendingItem.unit}`
+                              : tx.number}
+                          </span>
+                          <button
+                            onClick={() => openDeliverModal(tx)}
+                            className="px-2 py-1 rounded-lg bg-[var(--green)] text-white font-semibold shrink-0 cursor-pointer"
+                          >
+                            Выдать
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>
 
       {/* Bottom Row: Wallets Overview + Recent Operations */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-        {/* Multi-Wallet Balances */}
         <div className="dp-card p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="font-bold text-base">Счета и кассы</h2>
@@ -553,7 +547,7 @@ export function DashboardPage() {
               onClick={() => setQuickModal({ kind: 'transfer' })}
               className="text-xs font-semibold text-[var(--green)] hover:underline cursor-pointer"
             >
-              Перевод между счетами
+              Перевод
             </button>
           </div>
           <div className="space-y-2">
@@ -571,7 +565,6 @@ export function DashboardPage() {
           </div>
         </div>
 
-        {/* Recent Operations */}
         <div className="xl:col-span-2 dp-card p-5">
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-bold text-base">Последние операции</h2>
@@ -579,62 +572,69 @@ export function DashboardPage() {
               onClick={() => setPage('transactions')}
               className="text-xs font-semibold text-[var(--green)] hover:underline cursor-pointer"
             >
-              Все записи ({transactions.length}) →
+              Все операции ({transactions.length}) →
             </button>
           </div>
-          <div className="divide-y divide-[var(--line)]">
-            {metrics.recentTx.map((tx) => (
-              <div key={tx.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono font-bold px-1.5 py-0.5 rounded bg-[var(--surface-soft)] border border-[var(--line)]">
-                      {tx.number}
-                    </span>
-                    <span className={`font-semibold truncate ${tx.voided ? 'line-through opacity-50' : ''}`}>
-                      {tx.customerName || tx.supplierName || tx.expenseCategory || tx.notes || tx.type}
-                    </span>
-                    {tx.deliveryStatus === 'partial' && (
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[var(--warn-bg)] text-[var(--warn-ink)]">
-                        Хранение
+
+          {metrics.recentTx.length === 0 ? (
+            <div className="py-10 text-center text-sm text-[var(--ink-muted)]">
+              Операций пока нет. Нажмите «Новая продажа», чтобы создать первую запись.
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--line)]">
+              {metrics.recentTx.map((tx) => (
+                <div key={tx.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-mono font-bold px-1.5 py-0.5 rounded bg-[var(--surface-soft)] border border-[var(--line)]">
+                        {tx.number}
                       </span>
-                    )}
-                  </div>
-                  <div className="text-xs text-[var(--ink-muted)] mt-0.5">
-                    {formatDateRu(tx.date, true)} · {tx.staffName}
-                    {tx.branchName ? ` · ${tx.branchName}` : ''}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <div className="text-right tabular-nums">
-                    <div
-                      className={`font-bold ${
-                        tx.type === 'expense' || tx.type === 'payment_out' || tx.type === 'purchase'
-                          ? 'text-[var(--danger-ink)]'
-                          : 'text-[var(--success-ink)]'
-                      }`}
-                    >
-                      {tx.type === 'expense' || tx.type === 'payment_out' ? '−' : '+'}
-                      {formatMoney(tx.total, tx.currency)}
+                      <span className={`font-semibold truncate ${tx.voided ? 'line-through opacity-50' : ''}`}>
+                        {tx.customerName || tx.supplierName || tx.expenseCategory || tx.notes || tx.type}
+                      </span>
+                      {tx.deliveryStatus === 'partial' && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[var(--warn-bg)] text-[var(--warn-ink)]">
+                          Хранение
+                        </span>
+                      )}
                     </div>
-                    {tx.debtDelta > 0 && tx.type === 'sale' && (
-                      <div className="text-[11px] text-[var(--danger-ink)]">
-                        в долг: {formatMoney(tx.debtDelta, tx.currency)}
+                    <div className="text-xs text-[var(--ink-muted)] mt-0.5">
+                      {formatDateRu(tx.date, true)} · {tx.staffName}
+                      {tx.branchName ? ` · ${tx.branchName}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="text-right tabular-nums">
+                      <div
+                        className={`font-bold ${
+                          tx.type === 'expense' || tx.type === 'payment_out' || tx.type === 'purchase'
+                            ? 'text-[var(--danger-ink)]'
+                            : 'text-[var(--success-ink)]'
+                        }`}
+                      >
+                        {tx.type === 'expense' || tx.type === 'payment_out' ? '−' : '+'}
+                        {formatMoney(tx.total, tx.currency)}
                       </div>
+                      {tx.debtDelta > 0 && tx.type === 'sale' && (
+                        <div className="text-[11px] text-[var(--danger-ink)]">
+                          в долг: {formatMoney(tx.debtDelta, tx.currency)}
+                        </div>
+                      )}
+                    </div>
+                    {(tx.type === 'sale' || tx.type === 'payment_in' || tx.type === 'purchase') && (
+                      <button
+                        onClick={() => setPrintPayload({ kind: 'transaction', tx })}
+                        className="p-2 rounded-lg hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] cursor-pointer"
+                        title="Печать / WhatsApp"
+                      >
+                        <Printer className="w-4 h-4" />
+                      </button>
                     )}
                   </div>
-                  {(tx.type === 'sale' || tx.type === 'payment_in' || tx.type === 'purchase') && (
-                    <button
-                      onClick={() => setPrintPayload({ kind: 'transaction', tx })}
-                      className="p-2 rounded-lg hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] cursor-pointer"
-                      title="Печать / WhatsApp"
-                    >
-                      <Printer className="w-4 h-4" />
-                    </button>
-                  )}
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -643,9 +643,9 @@ export function DashboardPage() {
         <div className="fixed inset-0 z-[85] flex items-center justify-center p-4 bg-black/50">
           <div className="w-full max-w-md dp-card p-5 space-y-4">
             <div>
-              <h3 className="font-bold text-base">Отгрузка товара с хранения · {deliverModalTx.number}</h3>
+              <h3 className="font-bold text-base">Выдача товара с хранения · {deliverModalTx.number}</h3>
               <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-                Клиент: {deliverModalTx.customerName}. Укажите, сколько единиц забирают сейчас.
+                Клиент: {deliverModalTx.customerName}. Укажите, сколько единиц выдаётся сейчас.
               </p>
             </div>
             <div className="space-y-2.5">
@@ -657,7 +657,7 @@ export function DashboardPage() {
                     <div key={item.id} className="p-3 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)]">
                       <div className="text-xs font-semibold">{item.name}</div>
                       <div className="text-[11px] text-[var(--ink-muted)] mt-0.5">
-                        Куплено: {item.qty} · Выдано ранее: {item.deliveredQty ?? 0} · Осталось выдать: <strong>{remaining} {item.unit}</strong>
+                        Куплено: {item.qty} · Выдано: {item.deliveredQty ?? 0} · Осталось: <strong>{remaining} {item.unit}</strong>
                       </div>
                       <input
                         type="number"
@@ -682,15 +682,12 @@ export function DashboardPage() {
                 Отмена
               </button>
               <button onClick={() => void confirmDeliver()} className="px-5 py-2 dp-btn-primary text-sm">
-                Подтвердить отгрузку
+                Подтвердить выдачу
               </button>
             </div>
           </div>
         </div>
       )}
-
-      {/* Unused prop guard */}
-      {false && setPosPrefill(null)}
     </div>
   );
 }
@@ -707,17 +704,19 @@ function KpiCard({
   value: string;
   sub: string;
   icon: React.ComponentType<{ className?: string }>;
-  tone: 'green' | 'danger' | 'warn' | 'neutral';
+  tone: 'blue' | 'success' | 'danger' | 'warn' | 'neutral';
   onClick?: () => void;
 }) {
   const iconCls =
-    tone === 'green'
+    tone === 'blue'
       ? 'bg-[var(--green-soft)] text-[var(--green)]'
-      : tone === 'danger'
-        ? 'bg-[var(--danger-bg)] text-[var(--danger-ink)]'
-        : tone === 'warn'
-          ? 'bg-[var(--warn-bg)] text-[var(--warn-ink)]'
-          : 'bg-[var(--surface-soft)] text-[var(--ink-soft)]';
+      : tone === 'success'
+        ? 'bg-[var(--success-bg)] text-[var(--success-ink)]'
+        : tone === 'danger'
+          ? 'bg-[var(--danger-bg)] text-[var(--danger-ink)]'
+          : tone === 'warn'
+            ? 'bg-[var(--warn-bg)] text-[var(--warn-ink)]'
+            : 'bg-[var(--surface-soft)] text-[var(--ink-soft)]';
 
   return (
     <button
