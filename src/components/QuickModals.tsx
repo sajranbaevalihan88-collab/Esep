@@ -1,0 +1,1171 @@
+import React, { useMemo, useState } from 'react';
+import { AlertTriangle, Camera, Check, Lock, Plus, Trash2, X } from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { createTransactionAtomic, nextDocNumber, saveEntity } from '../db/database';
+import type { Currency, LineItem, PaymentMethod, Transaction } from '../types/domain';
+import {
+  calcLineItem,
+  computeCustomerLedger,
+  computeSupplierLedger,
+  computeWalletBalances,
+  convertCurrency,
+  formatMoney,
+  getFxRate,
+  nowLocalIso,
+  PAYMENT_METHOD_LABELS,
+  uid,
+} from '../utils/finance';
+import { ROLE_PRESETS } from '../db/seed';
+
+export function QuickModals() {
+  const {
+    quickModal,
+    setQuickModal,
+    customers,
+    suppliers,
+    products,
+    transactions,
+    settings,
+    staff,
+    currentStaff,
+    switchStaff,
+    notify,
+    setPrintPayload,
+  } = useApp();
+
+  if (!quickModal) return null;
+
+  return (
+    <div className="no-print fixed inset-0 z-[85] flex items-center justify-center p-3 sm:p-5 bg-black/50 backdrop-blur-xs">
+      <div className="w-full max-w-xl dp-card overflow-hidden shadow-2xl max-h-[92vh] flex flex-col">
+        {quickModal.kind === 'payment_in' && (
+          <PaymentInForm initialCustomerId={quickModal.customerId} onClose={() => setQuickModal(null)} />
+        )}
+        {quickModal.kind === 'payment_out' && (
+          <PaymentOutForm initialSupplierId={quickModal.supplierId} onClose={() => setQuickModal(null)} />
+        )}
+        {quickModal.kind === 'expense' && (
+          <ExpenseForm documentId={quickModal.documentId} onClose={() => setQuickModal(null)} />
+        )}
+        {quickModal.kind === 'transfer' && <TransferForm onClose={() => setQuickModal(null)} />}
+        {quickModal.kind === 'withdrawal' && <WithdrawalForm onClose={() => setQuickModal(null)} />}
+        {quickModal.kind === 'purchase' && (
+          <PurchaseModal
+            initialSupplierId={quickModal.supplierId}
+            prefillItems={quickModal.prefillItems}
+            onClose={() => setQuickModal(null)}
+          />
+        )}
+        {quickModal.kind === 'adjustment' && (
+          <AdjustmentForm initialCustomerId={quickModal.customerId} onClose={() => setQuickModal(null)} />
+        )}
+        {quickModal.kind === 'staff_switch' && (
+          <StaffPinSwitcher
+            staff={staff}
+            currentStaffId={currentStaff.id}
+            onSwitch={(id) => {
+              switchStaff(id);
+              const s = staff.find((x) => x.id === id);
+              notify(`Активный сотрудник: ${s?.name}`, 'info');
+              setQuickModal(null);
+            }}
+            onClose={() => setQuickModal(null)}
+          />
+        )}
+      </div>
+    </div>
+  );
+
+  // Nested helper components have direct access via useApp if needed, kept modular below:
+  void customers;
+  void suppliers;
+  void products;
+  void transactions;
+  void settings;
+  void setPrintPayload;
+}
+
+function ModalHeader({ title, subtitle, onClose }: { title: string; subtitle?: string; onClose: () => void }) {
+  return (
+    <div className="px-5 py-4 border-b border-[var(--line)] flex items-center justify-between bg-[var(--surface-soft)]">
+      <div>
+        <h3 className="font-bold text-base">{title}</h3>
+        {subtitle && <p className="text-xs text-[var(--ink-muted)] mt-0.5">{subtitle}</p>}
+      </div>
+      <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] cursor-pointer">
+        <X className="w-5 h-5" />
+      </button>
+    </div>
+  );
+}
+
+function PaymentInForm({ initialCustomerId, onClose }: { initialCustomerId?: string; onClose: () => void }) {
+  const { customers, transactions, settings, currentStaff, notify, setPrintPayload } = useApp();
+  const [customerId, setCustomerId] = useState(initialCustomerId || customers[0]?.id || '');
+  const [amount, setAmount] = useState('');
+  const [method, setMethod] = useState<PaymentMethod>('cash');
+  const [reference, setReference] = useState('');
+  const [notes, setNotes] = useState('');
+
+  const selected = customers.find((c) => c.id === customerId);
+  const ledger = selected ? computeCustomerLedger(selected, transactions, settings.fxRates) : null;
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = Number(amount);
+    if (!selected || !num || num <= 0) {
+      notify('Выберите клиента и укажите сумму оплаты', 'error');
+      return;
+    }
+    const rate = getFxRate(selected.currency, settings.fxRates);
+    const totalKgs = Math.round(num * rate);
+    const tx: Transaction = {
+      id: uid('tx'),
+      number: await nextDocNumber('ОП'),
+      type: 'payment_in',
+      date: nowLocalIso(),
+      customerId: selected.id,
+      customerName: selected.name,
+      currency: selected.currency,
+      fxRate: rate,
+      items: [],
+      subtotal: num,
+      discount: 0,
+      total: num,
+      totalKgs,
+      paidAmount: num,
+      paidKgs: totalKgs,
+      debtDelta: -num,
+      payments: [{ method, amount: num, reference: reference.trim() || undefined }],
+      totalCostKgs: 0,
+      totalWeightKg: 0,
+      notes: notes.trim(),
+      staffId: currentStaff.id,
+      staffName: currentStaff.name,
+      voided: false,
+      createdAt: nowLocalIso(),
+      updatedAt: nowLocalIso(),
+    };
+    const saved = await createTransactionAtomic(tx, { actorRole: currentStaff.role });
+    notify(`Принята оплата ${formatMoney(num, selected.currency)} от ${selected.name}`);
+    onClose();
+    setPrintPayload({ kind: 'transaction', tx: saved, format: 'receipt' });
+  };
+
+  return (
+    <form onSubmit={submit} className="flex flex-col flex-1 overflow-hidden">
+      <ModalHeader title="Принять оплату от клиента" subtitle="Долг уменьшится автоматически, квитанция готова для WhatsApp" onClose={onClose} />
+      <div className="p-5 space-y-4 overflow-y-auto">
+        <div>
+          <label className="block text-xs font-semibold mb-1.5">Клиент</label>
+          <select className="dp-input" value={customerId} onChange={(e) => setCustomerId(e.target.value)} required>
+            <option value="">— Выберите клиента —</option>
+            {customers.map((c) => {
+              const bal = computeCustomerLedger(c, transactions, settings.fxRates).balance;
+              return (
+                <option key={c.id} value={c.id}>
+                  {c.name} {bal > 0 ? `(Долг: ${formatMoney(bal, c.currency)})` : '(Нет долга)'}
+                </option>
+              );
+            })}
+          </select>
+        </div>
+
+        {ledger && (
+          <div className="p-3 rounded-xl bg-[var(--green-soft)] border border-[var(--green-border)] flex items-center justify-between text-xs">
+            <span>Текущий долг клиента:</span>
+            <div className="flex items-center gap-2">
+              <strong className="text-sm tabular-nums">{formatMoney(ledger.balance, selected?.currency)}</strong>
+              {ledger.balance > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setAmount(String(ledger.balance))}
+                  className="px-2 py-1 rounded-lg bg-[var(--green)] text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  Весь долг
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">
+              Сумма ({selected?.currency || 'KGS'})
+            </label>
+            <input
+              type="number"
+              step="any"
+              min="0.01"
+              className="dp-input text-base font-bold tabular-nums"
+              placeholder="0"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              required
+              autoFocus
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Куда поступили деньги</label>
+            <select className="dp-input" value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
+              {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => (
+                <option key={m} value={m}>
+                  {PAYMENT_METHOD_LABELS[m].ru}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {method !== 'cash' && method !== 'usd_cash' && (
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Номер перевода / чека (для проверки дублей)</label>
+            <input className="dp-input" placeholder="Напр. MB-901234" value={reference} onChange={(e) => setReference(e.target.value)} />
+          </div>
+        )}
+
+        <div>
+          <label className="block text-xs font-semibold mb-1.5">Комментарий</label>
+          <input className="dp-input" placeholder="Необязательно" value={notes} onChange={(e) => setNotes(e.target.value)} />
+        </div>
+      </div>
+      <div className="px-5 py-3.5 border-t border-[var(--line)] flex justify-end gap-2 bg-[var(--surface-soft)]">
+        <button type="button" onClick={onClose} className="px-4 py-2 dp-btn-secondary text-sm">
+          Отмена
+        </button>
+        <button type="submit" className="px-5 py-2 dp-btn-primary text-sm flex items-center gap-1.5">
+          <Check className="w-4 h-4" />
+          Принять и выдать квитанцию
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function PaymentOutForm({ initialSupplierId, onClose }: { initialSupplierId?: string; onClose: () => void }) {
+  const { suppliers, transactions, settings, currentStaff, notify } = useApp();
+  const [supplierId, setSupplierId] = useState(initialSupplierId || suppliers[0]?.id || '');
+  const [amount, setAmount] = useState('');
+  const [method, setMethod] = useState<PaymentMethod>('cash');
+  const [notes, setNotes] = useState('');
+
+  const selected = suppliers.find((s) => s.id === supplierId);
+  const ledger = selected ? computeSupplierLedger(selected, transactions, settings.fxRates) : null;
+  const wallets = useMemo(() => computeWalletBalances(settings, transactions), [settings, transactions]);
+
+  const numAmount = Number(amount) || 0;
+  const rate = selected ? getFxRate(selected.currency, settings.fxRates) : 1;
+  const amountInWallet = method === 'usd_cash' && selected?.currency === 'USD' ? numAmount : numAmount * rate;
+  const cashWarning = method === 'cash' && amountInWallet > wallets.cash;
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || numAmount <= 0) {
+      notify('Выберите поставщика и укажите сумму', 'error');
+      return;
+    }
+    const totalKgs = Math.round(numAmount * rate);
+    const tx: Transaction = {
+      id: uid('tx'),
+      number: await nextDocNumber('ПЛ'),
+      type: 'payment_out',
+      date: nowLocalIso(),
+      supplierId: selected.id,
+      supplierName: selected.name,
+      currency: selected.currency,
+      fxRate: rate,
+      items: [],
+      subtotal: numAmount,
+      discount: 0,
+      total: numAmount,
+      totalKgs,
+      paidAmount: numAmount,
+      paidKgs: totalKgs,
+      debtDelta: -numAmount,
+      payments: [{ method, amount: numAmount }],
+      totalCostKgs: 0,
+      totalWeightKg: 0,
+      notes: notes.trim(),
+      staffId: currentStaff.id,
+      staffName: currentStaff.name,
+      voided: false,
+      createdAt: nowLocalIso(),
+      updatedAt: nowLocalIso(),
+    };
+    await createTransactionAtomic(tx, { actorRole: currentStaff.role });
+    notify(`Оплата поставщику ${selected.name}: ${formatMoney(numAmount, selected.currency)}`);
+    onClose();
+  };
+
+  return (
+    <form onSubmit={submit} className="flex flex-col flex-1 overflow-hidden">
+      <ModalHeader title="Оплата поставщику" subtitle="Спишется с выбранного счёта и уменьшит долг поставщику" onClose={onClose} />
+      <div className="p-5 space-y-4 overflow-y-auto">
+        <div>
+          <label className="block text-xs font-semibold mb-1.5">Поставщик</label>
+          <select className="dp-input" value={supplierId} onChange={(e) => setSupplierId(e.target.value)} required>
+            <option value="">— Выберите поставщика —</option>
+            {suppliers.map((s) => {
+              const bal = computeSupplierLedger(s, transactions, settings.fxRates).balance;
+              return (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.currency}) · Долг: {formatMoney(bal, s.currency)}
+                </option>
+              );
+            })}
+          </select>
+        </div>
+
+        {ledger && (
+          <div className="p-3 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] flex items-center justify-between text-xs">
+            <span>Наш долг поставщику:</span>
+            <div className="flex items-center gap-2">
+              <strong className="text-sm tabular-nums">{formatMoney(ledger.balance, selected?.currency)}</strong>
+              {ledger.balance > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setAmount(String(ledger.balance))}
+                  className="px-2 py-1 rounded-lg bg-[var(--green)] text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  Закрыть долг
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Сумма ({selected?.currency || 'KGS'})</label>
+            <input
+              type="number"
+              step="any"
+              min="0.01"
+              className="dp-input text-base font-bold tabular-nums"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              required
+              autoFocus
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Счёт списания</label>
+            <select className="dp-input" value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
+              {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => (
+                <option key={m} value={m}>
+                  {PAYMENT_METHOD_LABELS[m].ru} ({formatMoney(wallets[m], m === 'usd_cash' ? 'USD' : 'KGS')})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {cashWarning && (
+          <div className="p-3 rounded-xl bg-[var(--warn-bg)] border border-[var(--warn-border)] text-[var(--warn-ink)] text-xs flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div>
+              В наличной кассе сейчас {formatMoney(wallets.cash)}, а сумма оплаты {formatMoney(amountInWallet)}.
+              <button
+                type="button"
+                onClick={() => setMethod('mbank')}
+                className="underline font-bold ml-1 cursor-pointer"
+              >
+                Переключить на MBank?
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div>
+          <label className="block text-xs font-semibold mb-1.5">Комментарий</label>
+          <input className="dp-input" placeholder="Например: оплата за партию арматуры" value={notes} onChange={(e) => setNotes(e.target.value)} />
+        </div>
+      </div>
+      <div className="px-5 py-3.5 border-t border-[var(--line)] flex justify-end gap-2 bg-[var(--surface-soft)]">
+        <button type="button" onClick={onClose} className="px-4 py-2 dp-btn-secondary text-sm">Отмена</button>
+        <button type="submit" className="px-5 py-2 dp-btn-primary text-sm">Записать оплату</button>
+      </div>
+    </form>
+  );
+}
+
+function ExpenseForm({ documentId, onClose }: { documentId?: string; onClose: () => void }) {
+  const { settings, updateSettings, currentStaff, notify } = useApp();
+  const [amount, setAmount] = useState('');
+  const [category, setCategory] = useState(settings.expenseCategories[0] || 'Аренда');
+  const [customCategory, setCustomCategory] = useState('');
+  const [method, setMethod] = useState<PaymentMethod>('cash');
+  const [notes, setNotes] = useState('');
+  const [photoDataUrl, setPhotoDataUrl] = useState<string>('');
+
+  const handlePhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => setPhotoDataUrl(String(reader.result || ''));
+    reader.readAsDataURL(file);
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = Number(amount);
+    if (!num || num <= 0) {
+      notify('Укажите сумму расхода', 'error');
+      return;
+    }
+    let finalCat = category;
+    if (category === '__custom__') {
+      finalCat = customCategory.trim() || 'Прочее';
+      if (!settings.expenseCategories.includes(finalCat)) {
+        await updateSettings({ expenseCategories: [...settings.expenseCategories, finalCat] });
+      }
+    }
+
+    let linkedDocId = documentId;
+    if (photoDataUrl) {
+      const docId = uid('doc');
+      await saveEntity('documents', {
+        id: docId,
+        title: `Чек: ${finalCat} (${formatMoney(num)})`,
+        kind: 'receipt',
+        imageDataUrl: photoDataUrl,
+        extractedTotal: num,
+        extractedNote: notes,
+        date: nowLocalIso(),
+        staffName: currentStaff.name,
+        createdAt: nowLocalIso(),
+        updatedAt: nowLocalIso(),
+      });
+      linkedDocId = docId;
+    }
+
+    const tx: Transaction = {
+      id: uid('tx'),
+      number: await nextDocNumber('РС'),
+      type: 'expense',
+      date: nowLocalIso(),
+      currency: 'KGS',
+      fxRate: 1,
+      items: [],
+      subtotal: num,
+      discount: 0,
+      total: num,
+      totalKgs: num,
+      paidAmount: num,
+      paidKgs: num,
+      debtDelta: 0,
+      payments: [{ method, amount: num }],
+      expenseCategory: finalCat,
+      totalCostKgs: 0,
+      totalWeightKg: 0,
+      documentId: linkedDocId,
+      notes: notes.trim(),
+      staffId: currentStaff.id,
+      staffName: currentStaff.name,
+      voided: false,
+      createdAt: nowLocalIso(),
+      updatedAt: nowLocalIso(),
+    };
+    await createTransactionAtomic(tx, { actorRole: currentStaff.role });
+    notify(`Расход «${finalCat}» на ${formatMoney(num)} записан`);
+    onClose();
+  };
+
+  return (
+    <form onSubmit={submit} className="flex flex-col flex-1 overflow-hidden">
+      <ModalHeader title="Записать расход" subtitle="Спишется из кассы и учтётся в чистой прибыли" onClose={onClose} />
+      <div className="p-5 space-y-4 overflow-y-auto">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Сумма расхода, сом</label>
+            <input
+              type="number"
+              step="any"
+              min="1"
+              className="dp-input text-base font-bold tabular-nums"
+              placeholder="0"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              required
+              autoFocus
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Откуда оплатили</label>
+            <select className="dp-input" value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
+              {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => (
+                <option key={m} value={m}>{PAYMENT_METHOD_LABELS[m].ru}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold mb-1.5">На что потратили?</label>
+          <select className="dp-input" value={category} onChange={(e) => setCategory(e.target.value)}>
+            {settings.expenseCategories.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+            <option value="__custom__">+ Своя категория расхода…</option>
+          </select>
+          {category === '__custom__' && (
+            <input
+              className="dp-input mt-2"
+              placeholder="Название новой категории"
+              value={customCategory}
+              onChange={(e) => setCustomCategory(e.target.value)}
+              required
+            />
+          )}
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold mb-1.5">Комментарий</label>
+          <input className="dp-input" placeholder="За что именно (необязательно)" value={notes} onChange={(e) => setNotes(e.target.value)} />
+        </div>
+
+        <div>
+          <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-dashed border-[var(--control-border)] hover:bg-[var(--surface-hover)] text-xs font-medium cursor-pointer">
+            <Camera className="w-4 h-4 text-[var(--green)]" />
+            <span>{photoDataUrl ? 'Фото чека прикреплено (заменить)' : 'Прикрепить фото чека (офлайн)'}</span>
+            <input type="file" accept="image/*" capture="environment" className="hidden" onChange={handlePhoto} />
+          </label>
+        </div>
+      </div>
+      <div className="px-5 py-3.5 border-t border-[var(--line)] flex justify-end gap-2 bg-[var(--surface-soft)]">
+        <button type="button" onClick={onClose} className="px-4 py-2 dp-btn-secondary text-sm">Отмена</button>
+        <button type="submit" className="px-5 py-2 dp-btn-primary text-sm">Сохранить расход</button>
+      </div>
+    </form>
+  );
+}
+
+function TransferForm({ onClose }: { onClose: () => void }) {
+  const { settings, transactions, currentStaff, notify } = useApp();
+  const wallets = useMemo(() => computeWalletBalances(settings, transactions), [settings, transactions]);
+  const [from, setFrom] = useState<PaymentMethod>('mbank');
+  const [to, setTo] = useState<PaymentMethod>('cash');
+  const [amount, setAmount] = useState('');
+  const [notes, setNotes] = useState('');
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = Number(amount);
+    if (!num || num <= 0 || from === to) {
+      notify('Выберите разные счета и сумму больше 0', 'error');
+      return;
+    }
+    const tx: Transaction = {
+      id: uid('tx'),
+      number: await nextDocNumber('ПРВ'),
+      type: 'transfer',
+      date: nowLocalIso(),
+      currency: 'KGS',
+      fxRate: 1,
+      items: [],
+      subtotal: num,
+      discount: 0,
+      total: num,
+      totalKgs: num,
+      paidAmount: num,
+      paidKgs: num,
+      debtDelta: 0,
+      payments: [],
+      transferFrom: from,
+      transferTo: to,
+      totalCostKgs: 0,
+      totalWeightKg: 0,
+      notes: notes.trim() || `Перевод ${PAYMENT_METHOD_LABELS[from].short} → ${PAYMENT_METHOD_LABELS[to].short}`,
+      staffId: currentStaff.id,
+      staffName: currentStaff.name,
+      voided: false,
+      createdAt: nowLocalIso(),
+      updatedAt: nowLocalIso(),
+    };
+    await createTransactionAtomic(tx, { actorRole: currentStaff.role });
+    notify(`Перевод ${formatMoney(num)} выполнен`);
+    onClose();
+  };
+
+  return (
+    <form onSubmit={submit}>
+      <ModalHeader title="Перевод между счетами" subtitle="Напр. обналичить с MBank в кассу или положить наличные в банк" onClose={onClose} />
+      <div className="p-5 space-y-4">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Откуда</label>
+            <select className="dp-input" value={from} onChange={(e) => setFrom(e.target.value as PaymentMethod)}>
+              {(['cash', 'mbank', 'optima', 'odengi', 'card'] as PaymentMethod[]).map((m) => (
+                <option key={m} value={m}>{PAYMENT_METHOD_LABELS[m].short} ({formatMoney(wallets[m])})</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Куда</label>
+            <select className="dp-input" value={to} onChange={(e) => setTo(e.target.value as PaymentMethod)}>
+              {(['cash', 'mbank', 'optima', 'odengi', 'card'] as PaymentMethod[]).map((m) => (
+                <option key={m} value={m}>{PAYMENT_METHOD_LABELS[m].short} ({formatMoney(wallets[m])})</option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div>
+          <label className="block text-xs font-semibold mb-1.5">Сумма, сом</label>
+          <input type="number" min="1" step="any" className="dp-input font-bold text-base" value={amount} onChange={(e) => setAmount(e.target.value)} required autoFocus />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold mb-1.5">Комментарий</label>
+          <input className="dp-input" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Необязательно" />
+        </div>
+      </div>
+      <div className="px-5 py-3.5 border-t border-[var(--line)] flex justify-end gap-2 bg-[var(--surface-soft)]">
+        <button type="button" onClick={onClose} className="px-4 py-2 dp-btn-secondary text-sm">Отмена</button>
+        <button type="submit" className="px-5 py-2 dp-btn-primary text-sm">Перевести</button>
+      </div>
+    </form>
+  );
+}
+
+function WithdrawalForm({ onClose }: { onClose: () => void }) {
+  const { currentStaff, notify } = useApp();
+  const [amount, setAmount] = useState('');
+  const [method, setMethod] = useState<PaymentMethod>('cash');
+  const [notes, setNotes] = useState('');
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = Number(amount);
+    if (!num || num <= 0) return;
+    const tx: Transaction = {
+      id: uid('tx'),
+      number: await nextDocNumber('ИНК'),
+      type: 'cash_withdrawal',
+      date: nowLocalIso(),
+      currency: method === 'usd_cash' ? 'USD' : 'KGS',
+      fxRate: 1,
+      items: [],
+      subtotal: num,
+      discount: 0,
+      total: num,
+      totalKgs: num,
+      paidAmount: num,
+      paidKgs: num,
+      debtDelta: 0,
+      payments: [{ method, amount: num }],
+      totalCostKgs: 0,
+      totalWeightKg: 0,
+      notes: notes.trim() || 'Инкассация / Изъятие владельцем',
+      staffId: currentStaff.id,
+      staffName: currentStaff.name,
+      voided: false,
+      createdAt: nowLocalIso(),
+      updatedAt: nowLocalIso(),
+    };
+    await createTransactionAtomic(tx, { actorRole: currentStaff.role });
+    notify(`Изъято из кассы: ${formatMoney(num, method === 'usd_cash' ? 'USD' : 'KGS')}`);
+    onClose();
+  };
+
+  return (
+    <form onSubmit={submit}>
+      <ModalHeader title="Забрать из кассы (Инкассация)" subtitle="Уменьшает остаток кассы, но НЕ считается расходом магазина" onClose={onClose} />
+      <div className="p-5 space-y-4">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Сумма</label>
+            <input type="number" min="1" step="any" className="dp-input font-bold text-base" value={amount} onChange={(e) => setAmount(e.target.value)} required autoFocus />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Счёт</label>
+            <select className="dp-input" value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
+              <option value="cash">Наличные (Касса)</option>
+              <option value="mbank">MBank</option>
+              <option value="optima">Optima</option>
+              <option value="usd_cash">Касса USD</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label className="block text-xs font-semibold mb-1.5">Комментарий</label>
+          <input className="dp-input" placeholder="Например: забрал выручку за день" value={notes} onChange={(e) => setNotes(e.target.value)} />
+        </div>
+      </div>
+      <div className="px-5 py-3.5 border-t border-[var(--line)] flex justify-end gap-2 bg-[var(--surface-soft)]">
+        <button type="button" onClick={onClose} className="px-4 py-2 dp-btn-secondary text-sm">Отмена</button>
+        <button type="submit" className="px-5 py-2 dp-btn-primary text-sm">Записать изъятие</button>
+      </div>
+    </form>
+  );
+}
+
+function AdjustmentForm({ initialCustomerId, onClose }: { initialCustomerId?: string; onClose: () => void }) {
+  const { customers, currentStaff, settings, notify } = useApp();
+  const [customerId, setCustomerId] = useState(initialCustomerId || customers[0]?.id || '');
+  const [kind, setKind] = useState<'discount' | 'debt_add'>('discount');
+  const [amount, setAmount] = useState('');
+  const [notes, setNotes] = useState('');
+
+  const selected = customers.find((c) => c.id === customerId);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = Number(amount);
+    if (!selected || !num || num <= 0) return;
+    const rate = getFxRate(selected.currency, settings.fxRates);
+    const delta = kind === 'discount' ? -num : num;
+    const tx: Transaction = {
+      id: uid('tx'),
+      number: await nextDocNumber('КР'),
+      type: 'adjustment',
+      date: nowLocalIso(),
+      customerId: selected.id,
+      customerName: selected.name,
+      currency: selected.currency,
+      fxRate: rate,
+      items: [],
+      subtotal: num,
+      discount: kind === 'discount' ? num : 0,
+      total: num,
+      totalKgs: Math.round(num * rate),
+      paidAmount: 0,
+      paidKgs: 0,
+      debtDelta: delta,
+      payments: [],
+      totalCostKgs: 0,
+      totalWeightKg: 0,
+      notes: notes.trim() || (kind === 'discount' ? 'Скидка / прощение части долга' : 'Корректировка долга (из старой тетради)'),
+      staffId: currentStaff.id,
+      staffName: currentStaff.name,
+      voided: false,
+      createdAt: nowLocalIso(),
+      updatedAt: nowLocalIso(),
+    };
+    await createTransactionAtomic(tx, { actorRole: currentStaff.role });
+    notify(`Корректировка долга для ${selected.name} сохранена`);
+    onClose();
+  };
+
+  return (
+    <form onSubmit={submit}>
+      <ModalHeader title="Скидка / Корректировка долга" subtitle="Изменение баланса клиента без движения кассы" onClose={onClose} />
+      <div className="p-5 space-y-4">
+        <div>
+          <label className="block text-xs font-semibold mb-1.5">Клиент</label>
+          <select className="dp-input" value={customerId} onChange={(e) => setCustomerId(e.target.value)} required>
+            {customers.map((c) => (
+              <option key={c.id} value={c.id}>{c.name} ({c.currency})</option>
+            ))}
+          </select>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setKind('discount')}
+            className={`py-2 px-3 rounded-xl text-xs font-semibold border cursor-pointer ${
+              kind === 'discount' ? 'bg-[var(--green-soft)] border-[var(--green)] text-[var(--green)]' : 'border-[var(--line)]'
+            }`}
+          >
+            − Уменьшить долг (скидка)
+          </button>
+          <button
+            type="button"
+            onClick={() => setKind('debt_add')}
+            className={`py-2 px-3 rounded-xl text-xs font-semibold border cursor-pointer ${
+              kind === 'debt_add' ? 'bg-[var(--danger-bg)] border-[var(--danger-ink)] text-[var(--danger-ink)]' : 'border-[var(--line)]'
+            }`}
+          >
+            + Добавить долг (из тетради)
+          </button>
+        </div>
+        <div>
+          <label className="block text-xs font-semibold mb-1.5">Сумма ({selected?.currency || 'KGS'})</label>
+          <input type="number" step="any" min="0.01" className="dp-input font-bold" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold mb-1.5">Причина / Комментарий</label>
+          <input className="dp-input" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Например: скидка за брак или перенос остатка" />
+        </div>
+      </div>
+      <div className="px-5 py-3.5 border-t border-[var(--line)] flex justify-end gap-2 bg-[var(--surface-soft)]">
+        <button type="button" onClick={onClose} className="px-4 py-2 dp-btn-secondary text-sm">Отмена</button>
+        <button type="submit" className="px-5 py-2 dp-btn-primary text-sm">Сохранить</button>
+      </div>
+    </form>
+  );
+}
+
+function PurchaseModal({
+  initialSupplierId,
+  prefillItems,
+  onClose,
+}: {
+  initialSupplierId?: string;
+  prefillItems?: { productId: string; qty: number }[];
+  onClose: () => void;
+}) {
+  const { suppliers, products, settings, currentStaff, notify } = useApp();
+  const [supplierId, setSupplierId] = useState(initialSupplierId || suppliers[0]?.id || '');
+  const selectedSup = suppliers.find((s) => s.id === supplierId);
+  const [currency, setCurrency] = useState<Currency>(selectedSup?.currency || 'KGS');
+  const [paidNow, setPaidNow] = useState('0');
+  const [payMethod, setPayMethod] = useState<PaymentMethod>('cash');
+  const [updateCost, setUpdateCost] = useState(true);
+  const [notes, setNotes] = useState('');
+  const [pickProductId, setPickProductId] = useState(products[0]?.id || '');
+
+  const [rows, setRows] = useState<
+    { id: string; productId: string; name: string; unit: LineItem['unit']; qty: number; packMode: boolean; packQty: number; unitPrice: number; weightKg: number }[]
+  >(() => {
+    if (!prefillItems?.length) return [];
+    return prefillItems
+      .map((pi) => {
+        const p = products.find((x) => x.id === pi.productId);
+        if (!p) return null;
+        return {
+          id: uid('pr'),
+          productId: p.id,
+          name: p.name,
+          unit: p.unit,
+          qty: pi.qty,
+          packMode: false,
+          packQty: p.packQty || 1,
+          unitPrice: convertCurrency(p.purchasePrice, p.purchaseCurrency, currency, settings.fxRates),
+          weightKg: p.weightKg,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  });
+
+  const addProductRow = () => {
+    const p = products.find((x) => x.id === pickProductId);
+    if (!p) return;
+    setRows((prev) => [
+      ...prev,
+      {
+        id: uid('pr'),
+        productId: p.id,
+        name: p.name,
+        unit: p.unit,
+        qty: 10,
+        packMode: false,
+        packQty: p.packQty || 1,
+        unitPrice: convertCurrency(p.purchasePrice, p.purchaseCurrency, currency, settings.fxRates),
+        weightKg: p.weightKg,
+      },
+    ]);
+  };
+
+  const total = rows.reduce((sum, r) => sum + r.qty * r.unitPrice, 0);
+  const fxRate = getFxRate(currency, settings.fxRates);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (rows.length === 0) {
+      notify('Добавьте хотя бы один товар в приход', 'error');
+      return;
+    }
+    const items: LineItem[] = rows.map((r) => {
+      const actualUnits = r.packMode ? r.qty * r.packQty : r.qty;
+      const perUnitPrice = r.packMode && r.packQty > 0 ? r.unitPrice / r.packQty : r.unitPrice;
+      const costKgs = Math.round(perUnitPrice * fxRate * 100) / 100;
+      return calcLineItem({
+        id: r.id,
+        productId: r.productId,
+        name: r.name,
+        unit: r.unit,
+        qty: actualUnits,
+        packMode: r.packMode,
+        packQty: r.packQty,
+        unitPrice: Math.round(perUnitPrice * 100) / 100,
+        costPriceKgs: costKgs,
+        discount: 0,
+        weightKg: r.weightKg,
+      });
+    });
+
+    const paid = Math.max(0, Math.min(total, Number(paidNow) || 0));
+    const totalKgs = Math.round(total * fxRate);
+    const paidKgs = Math.round(paid * fxRate);
+
+    const tx: Transaction = {
+      id: uid('tx'),
+      number: await nextDocNumber('ПХ'),
+      type: 'purchase',
+      date: nowLocalIso(),
+      supplierId: selectedSup?.id,
+      supplierName: selectedSup?.name || 'Разовый поставщик',
+      currency,
+      fxRate,
+      items,
+      subtotal: total,
+      discount: 0,
+      total,
+      totalKgs,
+      paidAmount: paid,
+      paidKgs,
+      debtDelta: Math.round((total - paid) * 100) / 100,
+      payments: paid > 0 ? [{ method: payMethod, amount: paid }] : [],
+      totalCostKgs: totalKgs,
+      totalWeightKg: Math.round(items.reduce((a, i) => a + i.qty * i.weightKg, 0)),
+      notes: notes.trim(),
+      staffId: currentStaff.id,
+      staffName: currentStaff.name,
+      voided: false,
+      createdAt: nowLocalIso(),
+      updatedAt: nowLocalIso(),
+    };
+
+    await createTransactionAtomic(tx, { updatePurchaseCost: updateCost, actorRole: currentStaff.role });
+    notify(`Приход ${tx.number} на ${formatMoney(total, currency)} оприходован на склад!`);
+    onClose();
+  };
+
+  return (
+    <form onSubmit={submit} className="flex flex-col flex-1 overflow-hidden">
+      <ModalHeader title="Приход товара от поставщика" subtitle="Поддержка валют (KGS/USD/RUB) и пересчёта упаковок в штуки" onClose={onClose} />
+      <div className="p-5 space-y-4 overflow-y-auto">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Поставщик</label>
+            <select
+              className="dp-input"
+              value={supplierId}
+              onChange={(e) => {
+                setSupplierId(e.target.value);
+                const sup = suppliers.find((x) => x.id === e.target.value);
+                if (sup) setCurrency(sup.currency);
+              }}
+            >
+              <option value="">Разовый поставщик (без долга)</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>{s.name} ({s.currency})</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Валюта накладной</label>
+            <select className="dp-input" value={currency} onChange={(e) => setCurrency(e.target.value as Currency)}>
+              <option value="KGS">Сом (KGS)</option>
+              <option value="USD">Доллар (USD · {settings.fxRates.USD} сом)</option>
+              <option value="RUB">Рубль (RUB · {settings.fxRates.RUB} сом)</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Add product picker */}
+        <div className="flex gap-2">
+          <select className="dp-input flex-1" value={pickProductId} onChange={(e) => setPickProductId(e.target.value)}>
+            {products.filter((p) => !p.archived).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} (ост: {p.stock} {p.unit})
+              </option>
+            ))}
+          </select>
+          <button type="button" onClick={addProductRow} className="px-3.5 py-2 dp-btn-primary text-xs flex items-center gap-1 shrink-0">
+            <Plus className="w-4 h-4" /> Добавить
+          </button>
+        </div>
+
+        {/* Rows */}
+        <div className="space-y-2">
+          {rows.map((r) => (
+            <div key={r.id} className="p-3 rounded-xl border border-[var(--line)] bg-[var(--surface-soft)] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold truncate">{r.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setRows((prev) => prev.filter((x) => x.id !== r.id))}
+                  className="text-[var(--danger-ink)] p-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2 items-center">
+                <div>
+                  <label className="text-[10px] text-[var(--ink-muted)] block">
+                    Кол-во ({r.packMode ? `упак ×${r.packQty}` : r.unit})
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0.01"
+                    className="dp-input py-1.5 text-xs"
+                    value={r.qty}
+                    onChange={(e) =>
+                      setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, qty: Number(e.target.value) || 0 } : x)))
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] text-[var(--ink-muted)] block">
+                    Цена за {r.packMode ? 'упак' : r.unit} ({currency})
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    className="dp-input py-1.5 text-xs"
+                    value={r.unitPrice}
+                    onChange={(e) =>
+                      setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, unitPrice: Number(e.target.value) || 0 } : x)))
+                    }
+                  />
+                </div>
+                <div className="flex flex-col items-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, packMode: !x.packMode } : x)))
+                    }
+                    className="text-[11px] font-semibold text-[var(--green)] underline cursor-pointer"
+                  >
+                    {r.packMode ? 'В штуках' : `Упак (×${r.packQty})`}
+                  </button>
+                  <span className="text-xs font-bold tabular-nums mt-1">
+                    {formatMoney(r.qty * r.unitPrice, currency)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Payment */}
+        <div className="p-3.5 rounded-xl bg-[var(--green-soft)] border border-[var(--green-border)] space-y-3">
+          <div className="flex items-center justify-between text-sm font-bold">
+            <span>Итого по приходу:</span>
+            <span className="tabular-nums">
+              {formatMoney(total, currency)}
+              {currency !== 'KGS' && ` (≈ ${formatMoney(Math.round(total * fxRate))})`}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="text-[11px] font-semibold block mb-1">Оплатили сразу ({currency})</label>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                className="dp-input py-1.5 text-sm font-bold"
+                value={paidNow}
+                onChange={(e) => setPaidNow(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="text-[11px] font-semibold block mb-1">Счёт оплаты</label>
+              <select className="dp-input py-1.5 text-xs" value={payMethod} onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}>
+                {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => (
+                  <option key={m} value={m}>{PAYMENT_METHOD_LABELS[m].ru}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="flex items-center justify-between text-xs">
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={updateCost} onChange={(e) => setUpdateCost(e.target.checked)} />
+              <span>Обновить закупочные цены товаров</span>
+            </label>
+            <span className="font-semibold text-[var(--danger-ink)]">
+              В долг: {formatMoney(Math.max(0, total - (Number(paidNow) || 0)), currency)}
+            </span>
+          </div>
+        </div>
+
+        <input className="dp-input" placeholder="Комментарий к поставке" value={notes} onChange={(e) => setNotes(e.target.value)} />
+      </div>
+      <div className="px-5 py-3.5 border-t border-[var(--line)] flex justify-end gap-2 bg-[var(--surface-soft)]">
+        <button type="button" onClick={onClose} className="px-4 py-2 dp-btn-secondary text-sm">Отмена</button>
+        <button type="submit" className="px-5 py-2 dp-btn-primary text-sm">Оприходовать на склад</button>
+      </div>
+    </form>
+  );
+}
+
+function StaffPinSwitcher({
+  staff,
+  currentStaffId,
+  onSwitch,
+  onClose,
+}: {
+  staff: { id: string; name: string; role: keyof typeof ROLE_PRESETS; pin: string; active: boolean }[];
+  currentStaffId: string;
+  onSwitch: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [selectedId, setSelectedId] = useState(currentStaffId);
+  const [pin, setPin] = useState('');
+  const [err, setErr] = useState('');
+
+  const handleConfirm = (e: React.FormEvent) => {
+    e.preventDefault();
+    const target = staff.find((s) => s.id === selectedId);
+    if (!target) return;
+    if (target.pin && pin !== target.pin) {
+      setErr('Неверный PIN-код (подсказка для демо: 1111 / 2222 / 3333)');
+      return;
+    }
+    onSwitch(target.id);
+  };
+
+  return (
+    <form onSubmit={handleConfirm}>
+      <ModalHeader title="Смена сотрудника (быстрый PIN)" subtitle="Каждая продажа фиксирует имя продавца в аудите" onClose={onClose} />
+      <div className="p-5 space-y-4">
+        <div className="space-y-2">
+          {staff
+            .filter((s) => s.active)
+            .map((s) => (
+              <button
+                type="button"
+                key={s.id}
+                onClick={() => {
+                  setSelectedId(s.id);
+                  setErr('');
+                }}
+                className={`w-full flex items-center justify-between p-3 rounded-xl border text-left cursor-pointer ${
+                  selectedId === s.id
+                    ? 'bg-[var(--green-soft)] border-[var(--green)]'
+                    : 'border-[var(--line)] hover:bg-[var(--surface-hover)]'
+                }`}
+              >
+                <div>
+                  <div className="font-semibold text-sm">{s.name}</div>
+                  <div className="text-xs text-[var(--ink-muted)]">{ROLE_PRESETS[s.role]?.labelRu}</div>
+                </div>
+                {s.id === currentStaffId && (
+                  <span className="text-[11px] font-bold text-[var(--green)] px-2 py-0.5 rounded-full bg-[var(--card)]">
+                    Активен
+                  </span>
+                )}
+              </button>
+            ))}
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold mb-1.5 flex items-center gap-1.5">
+            <Lock className="w-3.5 h-3.5" /> Введите PIN-код сотрудника
+          </label>
+          <input
+            type="password"
+            inputMode="numeric"
+            maxLength={8}
+            className="dp-input text-center text-lg tracking-[6px] font-bold"
+            placeholder="••••"
+            value={pin}
+            onChange={(e) => {
+              setPin(e.target.value);
+              setErr('');
+            }}
+            autoFocus
+          />
+          {err && <p className="text-xs text-[var(--danger-ink)] mt-1.5">{err}</p>}
+        </div>
+      </div>
+      <div className="px-5 py-3.5 border-t border-[var(--line)] flex justify-end gap-2 bg-[var(--surface-soft)]">
+        <button type="button" onClick={onClose} className="px-4 py-2 dp-btn-secondary text-sm">Отмена</button>
+        <button type="submit" className="px-5 py-2 dp-btn-primary text-sm">Войти под сотрудником</button>
+      </div>
+    </form>
+  );
+}
