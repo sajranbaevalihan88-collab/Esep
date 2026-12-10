@@ -94,8 +94,10 @@ class OfflineSyncEngine {
     ]);
 
     const pendingCount = await db.syncOutbox.where('synced').equals(0).count();
+    const onlineNow = typeof navigator !== 'undefined' ? navigator.onLine : true;
     this.emit({
-      isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+      isOnline: onlineNow,
+      serverReachable: false,
       simulatedOffline: Boolean(settings?.syncConfig?.simulatedOffline),
       syncBackend: this.shouldUseFirestore() ? 'firebase' : 'server',
       pendingCount,

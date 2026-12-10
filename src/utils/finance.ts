@@ -152,6 +152,7 @@ export function computeCustomerLedger(
     history.push({ tx, delta, balanceAfter: running });
     if (tx.type === 'sale') {
       totalSales += tx.total;
+      totalPaid += tx.paidAmount || 0;
       lastSaleDate = tx.date;
       if (delta > 0) lastDebtIncreaseDate = tx.date;
     } else if (tx.type === 'payment_in') {
@@ -486,11 +487,11 @@ export function computeFullAnalytics(
   const totalRev = ranked.reduce((acc, r) => acc + r.revenue, 0);
   let cumulative = 0;
   for (const r of ranked) {
+    const prevShare = totalRev > 0 ? cumulative / totalRev : 1;
     cumulative += r.revenue;
-    const share = totalRev > 0 ? cumulative / totalRev : 1;
     if (r.revenue === 0) r.abc = 'C';
-    else if (share <= 0.8) r.abc = 'A';
-    else if (share <= 0.95) r.abc = 'B';
+    else if (prevShare < 0.8) r.abc = 'A';
+    else if (prevShare < 0.95) r.abc = 'B';
     else r.abc = 'C';
   }
 
