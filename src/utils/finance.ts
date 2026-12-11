@@ -596,10 +596,28 @@ export function fillMessageTemplate(
   template: string,
   vars: Record<string, string | number>
 ): string {
-  return template.replace(/\{([^}]+)\}/g, (_, key: string) => {
-    const val = vars[key.trim()];
-    return val !== undefined ? String(val) : `{${key}}`;
-  });
+  const lines = template.split('\n');
+  const out: string[] = [];
+  for (const line of lines) {
+    let hadEmptyPlaceholder = false;
+    let hadNonEmptyPlaceholder = false;
+    const replaced = line.replace(/\{([^}]+)\}/g, (_, key: string) => {
+      const val = vars[key.trim()];
+      if (val === undefined) return `{${key}}`;
+      const str = String(val).trim();
+      if (!str) {
+        hadEmptyPlaceholder = true;
+        return '';
+      }
+      hadNonEmptyPlaceholder = true;
+      return str;
+    });
+    if (hadEmptyPlaceholder && !hadNonEmptyPlaceholder && /:\s*\.?$/.test(replaced.trim())) {
+      continue;
+    }
+    out.push(replaced);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 export function calcLineItem(
@@ -665,9 +683,9 @@ export function buildMonthCalendar(
     const iso = `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     const m = computePeriodMetrics(transactions, settings, iso, iso);
     days.push({ date: iso, day: d, sales: m.salesTotalKgs, profit: m.netProfitKgs, count: m.salesCount });
-    if (m.salesTotalKgs > 0) {
+    totalSales += m.salesTotalKgs;
+    if (m.salesCount > 0 || m.salesTotalKgs > 0) {
       activeDays++;
-      totalSales += m.salesTotalKgs;
     }
     if (m.salesTotalKgs > maxSales) {
       maxSales = m.salesTotalKgs;

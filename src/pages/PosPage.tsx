@@ -81,6 +81,7 @@ export function PosPage() {
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [openDiscountItemId, setOpenDiscountItemId] = useState<string | null>(null);
   const skipPriceRecalcRef = useRef(false);
+  const skipAutoPaySyncRef = useRef(false);
 
   // Split payments
   const [payments, setPayments] = useState<PaymentSplit[]>([{ method: 'cash', amount: 0 }]);
@@ -138,9 +139,16 @@ export function PosPage() {
     if (posPrefill.editTxId) {
       const tx = transactions.find((x) => x.id === posPrefill.editTxId);
       if (tx && tx.type === 'sale') {
-        skipPriceRecalcRef.current = true;
+        const cust = customers.find((c) => c.id === tx.customerId);
+        if (cust && (cust.isWholesale || cust.currency !== 'KGS')) {
+          skipPriceRecalcRef.current = true;
+        }
+        skipAutoPaySyncRef.current = true;
         setEditingTx(tx);
         setCustomerId(tx.customerId || '');
+        if (cust) {
+          setPriceTier(cust.isWholesale ? 'wholesale' : 'retail');
+        }
         setBranchName(tx.branchName || '');
         setSaleDateTime(tx.date ? tx.date.slice(0, 16) : nowLocalIso().slice(0, 16));
         setReceiptDiscount(String(tx.discount || 0));
@@ -211,8 +219,14 @@ export function PosPage() {
     }
   }, [selectedCustomer]);
 
-  // Recalculate cart unit prices whenever currency or retail/wholesale tier changes
+  // Recalculate cart unit prices only when currency or retail/wholesale tier actually changes
+  const prevPricingRef = useRef({ currency: saleCurrency, tier: priceTier });
   useEffect(() => {
+    const changed =
+      prevPricingRef.current.currency !== saleCurrency ||
+      prevPricingRef.current.tier !== priceTier;
+    prevPricingRef.current = { currency: saleCurrency, tier: priceTier };
+    if (!changed) return;
     if (skipPriceRecalcRef.current) {
       skipPriceRecalcRef.current = false;
       return;
@@ -398,6 +412,10 @@ export function PosPage() {
 
   // Keep autoFullPay synced with total and currency
   useEffect(() => {
+    if (skipAutoPaySyncRef.current) {
+      skipAutoPaySyncRef.current = false;
+      return;
+    }
     if (autoFullPay === 'cash') {
       setPayments([{ method: saleCurrency === 'USD' ? 'usd_cash' : 'cash', amount: total }]);
     } else if (autoFullPay === 'mbank') {
