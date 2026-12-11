@@ -489,6 +489,10 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const storeKey = sanitizeStoreKey(body.storeKey);
       const now = new Date().toISOString();
+      const allowedSources = new Set(['catalog', 'whatsapp', 'instagram', 'telegram', '2gis', 'tiktok', 'manual']);
+      const safeSource = allowedSources.has(String(body.source || '').toLowerCase())
+        ? String(body.source).toLowerCase()
+        : 'catalog';
       const order = {
         id: `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         number: `ЗК-${String(Date.now()).slice(-4)}`,
@@ -496,7 +500,7 @@ const server = http.createServer(async (req, res) => {
         buyerName: String(body.buyerName || 'Покупатель с витрины').slice(0, 120),
         buyerPhone: String(body.buyerPhone || '').slice(0, 40),
         address: String(body.address || '').slice(0, 200),
-        source: 'catalog',
+        source: safeSource,
         items: Array.isArray(body.items) ? body.items : [],
         total: Number(body.total || 0),
         notes: String(body.notes || '').slice(0, 500),

@@ -5,6 +5,7 @@ import { useApp } from '../context/AppContext';
 import {
   buildWhatsAppUrl,
   computeCustomerLedger,
+  extractFirstName,
   fillMessageTemplate,
   formatDateRu,
   formatMoney,
@@ -27,6 +28,10 @@ export function PrintInvoiceModal() {
 
   useEffect(() => {
     if (!printPayload) return;
+    if (settings.paymentDetails.qrDataUrl) {
+      setQrSvgUrl(settings.paymentDetails.qrDataUrl);
+      return;
+    }
     const qrText =
       settings.paymentDetails.mbank ||
       settings.paymentDetails.odengi ||
@@ -45,7 +50,7 @@ export function PrintInvoiceModal() {
     const ledger = customer ? computeCustomerLedger(customer, transactions, settings.fxRates) : null;
 
     const waText = fillMessageTemplate(settings.invoiceSettings.whatsappSaleTemplate, {
-      клиент: tx.customerName || 'Покупатель',
+      клиент: extractFirstName(tx.customerName || 'Покупатель'),
       номер: tx.number,
       дата: formatDateRu(tx.date, true),
       магазин: settings.storeName,
@@ -131,7 +136,11 @@ export function PrintInvoiceModal() {
                       ? 'КВИТАНЦИЯ ОБ ОПЛАТЕ'
                       : tx.type === 'purchase'
                         ? 'ПРИХОДНАЯ НАКЛАДНАЯ'
-                        : 'ДОКУМЕНТ'}{' '}
+                        : tx.type === 'return_customer'
+                          ? 'ВОЗВРАТ ОТ КЛИЕНТА'
+                          : tx.type === 'return_supplier'
+                            ? 'ВОЗВРАТ ПОСТАВЩИКУ'
+                            : 'ДОКУМЕНТ'}{' '}
                   № {tx.number}
                 </div>
                 <div className="text-xs text-gray-600 mt-0.5">Дата: {formatDateRu(tx.date, true)}</div>
@@ -193,6 +202,11 @@ export function PrintInvoiceModal() {
                         </td>
                       )}
                       <td className="py-1.5 text-right font-semibold tabular-nums whitespace-nowrap">
+                        {item.discount > 0 && (
+                          <div className="text-[10px] text-gray-400 line-through font-normal">
+                            {formatMoney(item.qty * item.unitPrice, tx.currency)}
+                          </div>
+                        )}
                         {formatMoney(item.total, tx.currency)}
                       </td>
                     </tr>
@@ -227,9 +241,14 @@ export function PrintInvoiceModal() {
 
               <div className="text-right space-y-1 min-w-[200px] tabular-nums">
                 {tx.discount > 0 && (
-                  <div className="text-xs text-gray-600">
-                    Скидка: −{formatMoney(tx.discount, tx.currency)}
-                  </div>
+                  <>
+                    <div className="text-xs text-gray-400 line-through">
+                      {formatMoney(tx.subtotal, tx.currency)}
+                    </div>
+                    <div className="text-xs text-gray-600">
+                      Скидка: −{formatMoney(tx.discount, tx.currency)}
+                    </div>
+                  </>
                 )}
                 <div className="text-base font-extrabold">
                   ИТОГО: {formatMoney(tx.total, tx.currency)}
@@ -251,7 +270,7 @@ export function PrintInvoiceModal() {
             </div>
 
             {/* QR & Signatures */}
-            {!isReceipt && (
+            {!isReceipt ? (
               <div className="mt-6 pt-4 border-t border-gray-200 flex items-end justify-between gap-4">
                 <div className="space-y-4 text-xs">
                   <div>Отпустил ({settings.invoiceSettings.sellerSignature || tx.staffName}): ______________________</div>
@@ -259,11 +278,19 @@ export function PrintInvoiceModal() {
                 </div>
                 {settings.invoiceSettings.showQr && qrSvgUrl && (
                   <div className="text-center">
-                    <img src={qrSvgUrl} alt="QR оплаты" className="w-20 h-20 mx-auto border border-gray-200 rounded" />
-                    <div className="text-[10px] text-gray-500 mt-1">Реквизиты оплаты</div>
+                    <img src={qrSvgUrl} alt="QR оплаты" className="w-24 h-24 object-contain mx-auto border border-gray-200 rounded bg-white p-0.5" />
+                    <div className="text-[10px] text-gray-500 mt-1">Оплата по QR</div>
                   </div>
                 )}
               </div>
+            ) : (
+              settings.invoiceSettings.showQr &&
+              qrSvgUrl && (
+                <div className="mt-4 pt-3 border-t border-dashed border-gray-300 text-center">
+                  <img src={qrSvgUrl} alt="QR оплаты" className="w-28 h-28 object-contain mx-auto border border-gray-200 rounded bg-white p-0.5" />
+                  <div className="text-[10px] text-gray-600 mt-1">Оплата по QR</div>
+                </div>
+              )
             )}
 
             <div className="mt-4 text-center text-[10px] text-gray-400">
@@ -413,7 +440,17 @@ export function PrintInvoiceModal() {
                 {[...ledger.history].reverse().map((row) => (
                   <tr key={row.tx.id} className="border-b border-gray-200">
                     <td className="py-1.5">{formatDateRu(row.tx.date)}</td>
-                    <td className="py-1.5">{row.tx.number} ({row.tx.type === 'sale' ? 'Продажа' : row.tx.type === 'payment_in' ? 'Оплата' : 'Корректировка'})</td>
+                    <td className="py-1.5">
+                      {row.tx.number} (
+                      {row.tx.type === 'sale'
+                        ? 'Продажа'
+                        : row.tx.type === 'payment_in'
+                          ? 'Оплата'
+                          : row.tx.type === 'return_customer'
+                            ? 'Возврат'
+                            : 'Корректировка'}
+                      )
+                    </td>
                     <td className="py-1.5 text-right tabular-nums">{formatMoney(row.tx.total, c.currency)}</td>
                     <td className="py-1.5 text-right tabular-nums">{row.delta > 0 ? '+' : ''}{formatMoney(row.delta, c.currency)}</td>
                     <td className="py-1.5 text-right font-bold tabular-nums">{formatMoney(row.balanceAfter, c.currency)}</td>

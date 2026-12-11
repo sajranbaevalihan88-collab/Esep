@@ -364,6 +364,128 @@ export async function voidTransactionAtomic(
   });
 }
 
+export async function replaceSaleAtomic(
+  oldTxId: string,
+  updatedTx: Transaction,
+  actor: StaffMember
+): Promise<Transaction> {
+  const updatedAt = nowLocalIso();
+
+  await db.transaction('rw', [db.transactions, db.products, db.syncOutbox, db.auditLogs], async () => {
+    const oldTx = await db.transactions.get(oldTxId);
+    if (!oldTx) throw new Error('Исходная продажа не найдена');
+
+    // 1. Reverse old stock deltas
+    if (!oldTx.voided) {
+      for (const item of oldTx.items) {
+        if (!item.productId) continue;
+        const product = await db.products.get(item.productId);
+        if (!product) continue;
+        const delivered = item.deliveredQty ?? item.qty;
+        const storedDelta = Math.max(0, item.qty - delivered);
+        const restored: Product = {
+          ...product,
+          stock: Math.round((product.stock + item.qty) * 1000) / 1000,
+          reservedStock: Math.max(0, Math.round(((product.reservedStock || 0) - storedDelta) * 1000) / 1000),
+          updatedAt,
+        };
+        await db.products.put(restored);
+      }
+    }
+
+    // 2. Apply new stock deltas
+    for (const item of updatedTx.items) {
+      if (!item.productId) continue;
+      const product = await db.products.get(item.productId);
+      if (!product) continue;
+      const delivered = item.deliveredQty ?? item.qty;
+      const storedDelta = Math.max(0, item.qty - delivered);
+      const nextProd: Product = {
+        ...product,
+        stock: Math.round((product.stock - item.qty) * 1000) / 1000,
+        reservedStock: Math.round(((product.reservedStock || 0) + storedDelta) * 1000) / 1000,
+        updatedAt,
+      };
+      await db.products.put(nextProd);
+      await enqueueOutbox('products', nextProd.id, 'upsert', nextProd, updatedAt);
+    }
+
+    // Also enqueue any old product that was removed from the edited sale
+    for (const item of oldTx.items) {
+      if (!item.productId) continue;
+      const stillPresent = updatedTx.items.some((x) => x.productId === item.productId);
+      if (!stillPresent) {
+        const prod = await db.products.get(item.productId);
+        if (prod) await enqueueOutbox('products', prod.id, 'upsert', prod, updatedAt);
+      }
+    }
+
+    const finalTx: Transaction = {
+      ...updatedTx,
+      id: oldTx.id,
+      number: oldTx.number,
+      createdAt: oldTx.createdAt,
+      updatedAt,
+    };
+    await db.transactions.put(finalTx);
+    await enqueueOutbox('transactions', finalTx.id, 'upsert', finalTx, updatedAt);
+
+    const audit: AuditEntry = {
+      id: uid('aud'),
+      timestamp: updatedAt,
+      actorName: actor.name,
+      actorRole: actor.role,
+      action: 'edit_sale',
+      entityType: 'transactions',
+      entityId: finalTx.id,
+      summary: `Исправлена продажа ${finalTx.number}: ${oldTx.totalKgs} → ${finalTx.totalKgs} сом`,
+      updatedAt,
+    };
+    await db.auditLogs.put(audit);
+    await enqueueOutbox('auditLogs', audit.id, 'upsert', audit, updatedAt);
+  });
+
+  return (await db.transactions.get(oldTxId))!;
+}
+
+export async function bulkChangeTransactionDateAtomic(
+  txIds: string[],
+  newDateYmd: string,
+  actor: StaffMember
+): Promise<number> {
+  if (!txIds.length || !newDateYmd) return 0;
+  const updatedAt = nowLocalIso();
+  let count = 0;
+
+  await db.transaction('rw', [db.transactions, db.syncOutbox, db.auditLogs], async () => {
+    for (const id of txIds) {
+      const tx = await db.transactions.get(id);
+      if (!tx) continue;
+      const timePart = tx.date.length > 10 ? tx.date.slice(10) : 'T12:00:00';
+      const next: Transaction = { ...tx, date: `${newDateYmd}${timePart}`, updatedAt };
+      await db.transactions.put(next);
+      await enqueueOutbox('transactions', next.id, 'upsert', next, updatedAt);
+      count++;
+    }
+    if (count > 0) {
+      const audit: AuditEntry = {
+        id: uid('aud'),
+        timestamp: updatedAt,
+        actorName: actor.name,
+        actorRole: actor.role,
+        action: 'bulk_date_change',
+        entityType: 'transactions',
+        entityId: txIds[0],
+        summary: `Массовая смена даты (${count} записей) → ${newDateYmd}`,
+        updatedAt,
+      };
+      await db.auditLogs.put(audit);
+      await enqueueOutbox('auditLogs', audit.id, 'upsert', audit, updatedAt);
+    }
+  });
+  return count;
+}
+
 export async function deliverStoredItemsAtomic(
   txId: string,
   deliveredMap: Record<string, number>,

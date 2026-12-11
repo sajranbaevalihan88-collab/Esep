@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext';
 import {
   buildWhatsAppUrl,
   computeCustomerLedger,
+  extractFirstName,
   fillMessageTemplate,
   formatMoney,
 } from '../utils/finance';
@@ -42,7 +43,7 @@ export function RemindersPage() {
         <div className="space-y-3">
           {debtors.map((d) => {
             const msg = fillMessageTemplate(settings.invoiceSettings.whatsappDebtTemplate, {
-              клиент: d.customer.name,
+              клиент: extractFirstName(d.customer.name),
               магазин: settings.storeName,
               долг: formatMoney(d.balance, d.customer.currency),
               mbank: settings.paymentDetails.mbank || settings.phone,
@@ -51,6 +52,13 @@ export function RemindersPage() {
               <div key={d.customer.id} className="dp-card p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
+                    {d.customer.photoDataUrl && (
+                      <img
+                        src={d.customer.photoDataUrl}
+                        alt=""
+                        className="w-8 h-8 rounded-full object-cover border border-[var(--line)] shrink-0"
+                      />
+                    )}
                     <h3 className="font-bold text-base">{d.customer.name}</h3>
                     {d.isOverdue && (
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--danger-bg)] text-[var(--danger-ink)] flex items-center gap-1">
@@ -84,7 +92,8 @@ export function RemindersPage() {
                       rel="noreferrer"
                       className="px-4 py-2 rounded-xl bg-[#25d366] text-white text-xs font-bold flex items-center gap-1.5 hover:brightness-95"
                     >
-                      <MessageCircle className="w-4 h-4" /> Отправить в WhatsApp
+                      <MessageCircle className="w-4 h-4" />
+                      {d.customer.phone ? 'Отправить в WhatsApp' : 'Выбрать чат в WhatsApp'}
                     </a>
                   </div>
                 </div>

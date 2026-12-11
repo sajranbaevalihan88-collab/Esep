@@ -9,9 +9,11 @@ import {
   History,
   LogOut,
   Plus,
+  QrCode,
   RefreshCw,
   Shield,
   Store,
+  Trash2,
   Upload,
   Users,
 } from 'lucide-react';
@@ -20,8 +22,9 @@ import { exportFullBackupJson, importFullBackupJson, saveEntity } from '../db/da
 import { resetToBlankStore, ROLE_PRESETS } from '../db/seed';
 import { syncEngine } from '../sync/syncEngine';
 import type { StaffMember, UserRole } from '../types/domain';
-import { formatDateRu, nowLocalIso, uid } from '../utils/finance';
+import { fillMessageTemplate, formatDateRu, nowLocalIso, uid } from '../utils/finance';
 import { exportFullExcelWorkbook } from '../utils/excel';
+import { compressImageFile } from '../utils/image';
 
 export function SettingsPage() {
   const {
@@ -52,6 +55,12 @@ export function SettingsPage() {
   const [mbank, setMbank] = useState(settings.paymentDetails.mbank);
   const [optima, setOptima] = useState(settings.paymentDetails.optima);
   const [odengi, setOdengi] = useState(settings.paymentDetails.odengi);
+  const [qrDataUrl, setQrDataUrl] = useState(settings.paymentDetails.qrDataUrl || '');
+  const [sellerSignature, setSellerSignature] = useState(settings.invoiceSettings.sellerSignature || '');
+  const [showDebtAfter, setShowDebtAfter] = useState(settings.invoiceSettings.showDebtAfter);
+  const [showAddress, setShowAddress] = useState(settings.invoiceSettings.showAddress);
+  const [showWeight, setShowWeight] = useState(settings.invoiceSettings.showWeight);
+  const [showQr, setShowQr] = useState(settings.invoiceSettings.showQr);
   const [waSaleTpl, setWaSaleTpl] = useState(settings.invoiceSettings.whatsappSaleTemplate);
   const [waDebtTpl, setWaDebtTpl] = useState(settings.invoiceSettings.whatsappDebtTemplate);
 
@@ -69,9 +78,28 @@ export function SettingsPage() {
     setMbank(settings.paymentDetails.mbank);
     setOptima(settings.paymentDetails.optima);
     setOdengi(settings.paymentDetails.odengi);
+    setQrDataUrl(settings.paymentDetails.qrDataUrl || '');
+    setSellerSignature(settings.invoiceSettings.sellerSignature || '');
+    setShowDebtAfter(settings.invoiceSettings.showDebtAfter);
+    setShowAddress(settings.invoiceSettings.showAddress);
+    setShowWeight(settings.invoiceSettings.showWeight);
+    setShowQr(settings.invoiceSettings.showQr);
     setWaSaleTpl(settings.invoiceSettings.whatsappSaleTemplate);
     setWaDebtTpl(settings.invoiceSettings.whatsappDebtTemplate);
   }, [settings.updatedAt]);
+
+  const invoicesDirty =
+    mbank !== settings.paymentDetails.mbank ||
+    optima !== settings.paymentDetails.optima ||
+    odengi !== settings.paymentDetails.odengi ||
+    qrDataUrl !== (settings.paymentDetails.qrDataUrl || '') ||
+    sellerSignature !== (settings.invoiceSettings.sellerSignature || '') ||
+    showDebtAfter !== settings.invoiceSettings.showDebtAfter ||
+    showAddress !== settings.invoiceSettings.showAddress ||
+    showWeight !== settings.invoiceSettings.showWeight ||
+    showQr !== settings.invoiceSettings.showQr ||
+    waSaleTpl !== settings.invoiceSettings.whatsappSaleTemplate ||
+    waDebtTpl !== settings.invoiceSettings.whatsappDebtTemplate;
 
   const saveShopSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,14 +130,25 @@ export function SettingsPage() {
   const saveInvoiceSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     await updateSettings({
-      paymentDetails: { ...settings.paymentDetails, mbank, optima, odengi },
+      paymentDetails: {
+        ...settings.paymentDetails,
+        mbank: mbank.trim(),
+        optima: optima.trim(),
+        odengi: odengi.trim(),
+        qrDataUrl: qrDataUrl || undefined,
+      },
       invoiceSettings: {
         ...settings.invoiceSettings,
+        sellerSignature: sellerSignature.trim(),
+        showDebtAfter,
+        showAddress,
+        showWeight,
+        showQr,
         whatsappSaleTemplate: waSaleTpl,
         whatsappDebtTemplate: waDebtTpl,
       },
     });
-    notify('Реквизиты и шаблоны сохранены');
+    notify('Реквизиты и настройки накладной сохранены');
   };
 
   const handlePullSnapshot = async () => {
@@ -260,8 +299,8 @@ export function SettingsPage() {
 
       {/* TAB: INVOICES & PAYMENT DETAILS */}
       {tab === 'invoices' && (
-        <form onSubmit={saveInvoiceSettings} className="dp-card p-5 max-w-2xl space-y-4">
-          <h2 className="font-bold text-base">Реквизиты оплаты и шаблоны WhatsApp</h2>
+        <form onSubmit={saveInvoiceSettings} className="dp-card p-5 max-w-2xl space-y-5">
+          <h2 className="font-bold text-base">Реквизиты оплаты, QR и накладные</h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-semibold mb-1">MBank</label>
@@ -277,6 +316,90 @@ export function SettingsPage() {
             </div>
           </div>
 
+          {/* Real Bank QR Sticker Upload */}
+          <div className="p-4 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] flex flex-wrap items-center gap-4">
+            {qrDataUrl ? (
+              <img
+                src={qrDataUrl}
+                alt="QR оплаты"
+                className="w-24 h-24 object-contain rounded-xl border border-[var(--line)] bg-white p-1 shrink-0"
+              />
+            ) : (
+              <div className="w-24 h-24 rounded-xl border border-dashed border-[var(--control-border)] bg-[var(--card)] flex flex-col items-center justify-center text-[var(--ink-muted)] text-[10px] shrink-0">
+                <QrCode className="w-6 h-6 mb-1" />
+                <span>Нет QR</span>
+              </div>
+            )}
+            <div className="flex-1 min-w-[200px] space-y-2">
+              <div className="text-xs font-bold">QR-код для оплаты (MBank / Optima / ЭЛКАРТ)</div>
+              <p className="text-[11px] text-[var(--ink-muted)]">
+                Загрузите скриншот вашего банковского QR — он автоматически напечатается на накладных A4 и чеках 80мм.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="px-3 py-1.5 dp-btn-secondary text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5">
+                  <Upload className="w-3.5 h-3.5 text-[var(--green)]" />
+                  {qrDataUrl ? 'Заменить QR' : 'Загрузить QR-картинку'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const dataUrl = await compressImageFile(file, {
+                        maxDim: 680,
+                        quality: 0.92,
+                        mimeType: 'image/png',
+                      });
+                      setQrDataUrl(dataUrl);
+                    }}
+                  />
+                </label>
+                {qrDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setQrDataUrl('')}
+                    className="px-2.5 py-1.5 rounded-lg text-xs text-[var(--danger-ink)] hover:bg-[var(--danger-bg)] flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Удалить
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Invoice field visibility + signature */}
+          <div className="p-4 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] space-y-3">
+            <div className="text-xs font-bold">Отображение полей в печатной накладной</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={showDebtAfter} onChange={(e) => setShowDebtAfter(e.target.checked)} />
+                <span>Показывать общий долг клиента</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={showAddress} onChange={(e) => setShowAddress(e.target.checked)} />
+                <span>Показывать адрес покупателя</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={showWeight} onChange={(e) => setShowWeight(e.target.checked)} />
+                <span>Показывать общий вес груза</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={showQr} onChange={(e) => setShowQr(e.target.checked)} />
+                <span>Печатать QR-код для оплаты</span>
+              </label>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Подпись продавца (строка «Отпустил»)</label>
+              <input
+                className="dp-input text-xs"
+                placeholder="Например: ОсОО СтройБаза / ИП Иванов"
+                value={sellerSignature}
+                onChange={(e) => setSellerSignature(e.target.value)}
+              />
+            </div>
+          </div>
+
           <div>
             <label className="block text-xs font-semibold mb-1">
               Текст накладной в WhatsApp (переменные: {'{клиент}, {номер}, {дата}, {сумма}, {оплачено}, {долг}, {магазин}, {mbank}'})
@@ -287,11 +410,27 @@ export function SettingsPage() {
           <div>
             <label className="block text-xs font-semibold mb-1">Текст напоминания о долге</label>
             <textarea rows={3} className="dp-input text-xs" value={waDebtTpl} onChange={(e) => setWaDebtTpl(e.target.value)} />
+            <div className="mt-2 p-3 rounded-xl bg-[var(--green-wash)] border border-[var(--green-border)] text-[11px] text-[var(--ink-soft)] whitespace-pre-line">
+              <div className="font-bold text-[var(--green)] mb-1">Пример сообщения в WhatsApp:</div>
+              {fillMessageTemplate(waDebtTpl, {
+                клиент: 'Нурлан',
+                магазин: storeName || settings.storeName,
+                долг: '12 500 сом',
+                mbank: mbank || phone || '+996 555 000 000',
+              })}
+            </div>
           </div>
 
-          <button type="submit" className="px-5 py-2.5 dp-btn-primary text-sm">
-            Сохранить
-          </button>
+          <div className="flex items-center gap-3">
+            <button type="submit" className="px-5 py-2.5 dp-btn-primary text-sm flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4" /> Сохранить
+            </button>
+            {invoicesDirty && (
+              <span className="text-xs font-semibold text-[var(--warn-ink)]">
+                Есть несохранённые изменения
+              </span>
+            )}
+          </div>
         </form>
       )}
 

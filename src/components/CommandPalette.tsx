@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  BookOpen,
   Boxes,
   Calculator,
-  CloudOff,
   CreditCard,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Search,
   ShoppingCart,
   Truck,
@@ -72,6 +73,20 @@ export function CommandPalette() {
         sub: 'Аренда, зарплата, доставка, хоз. нужды',
         icon: Receipt,
         run: () => setQuickModal({ kind: 'expense' }),
+      },
+      {
+        id: 'act_return',
+        title: 'Возврат товара от клиента',
+        sub: 'Вернуть товар на склад и уменьшить долг или выдать деньги',
+        icon: RotateCcw,
+        run: () => setQuickModal({ kind: 'return_items', mode: 'customer' }),
+      },
+      {
+        id: 'act_notebook',
+        title: 'Перенести долги из тетради',
+        sub: 'Массовый ввод старых долгов клиентов или поставщиков',
+        icon: BookOpen,
+        run: () => setQuickModal({ kind: 'notebook_import', kindMode: 'customers' }),
       },
       {
         id: 'act_quote',

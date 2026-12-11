@@ -1,11 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
+  Calendar,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Lock,
   MinusCircle,
   Receipt,
+  TrendingDown,
+  TrendingUp,
   Wallet,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -13,8 +18,10 @@ import { saveEntity } from '../db/database';
 import type { CashDayClose, PaymentMethod } from '../types/domain';
 import {
   buildDailySeries,
+  buildMonthCalendar,
   computePeriodMetrics,
   computeWalletBalances,
+  formatDateRu,
   formatMoney,
   nowLocalIso,
   PAYMENT_METHOD_LABELS,
@@ -22,10 +29,38 @@ import {
 } from '../utils/finance';
 import { exportFullExcelWorkbook } from '../utils/excel';
 
+const RU_MONTHS = [
+  'Январь',
+  'Февраль',
+  'Март',
+  'Апрель',
+  'Май',
+  'Июнь',
+  'Июль',
+  'Август',
+  'Сентябрь',
+  'Октябрь',
+  'Ноябрь',
+  'Декабрь',
+];
+
 function shiftDate(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() + days);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function shiftDateFrom(ymd: string, days: number): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  dt.setDate(dt.getDate() + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function shiftYearMonth(ym: string, delta: number): string {
+  const [y, m] = ym.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1 + delta, 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
 }
 
 export function CashboxPage() {
@@ -45,6 +80,7 @@ export function CashboxPage() {
   const [period, setPeriod] = useState<'today' | 'yesterday' | 'week' | 'month' | 'custom'>('today');
   const [customFrom, setCustomFrom] = useState(today);
   const [customTo, setCustomTo] = useState(today);
+  const [calMonth, setCalMonth] = useState(() => today.slice(0, 7));
 
   const range = useMemo(() => {
     if (period === 'today') return { from: today, to: today };
@@ -60,6 +96,26 @@ export function CashboxPage() {
   const metrics = useMemo(
     () => computePeriodMetrics(transactions, settings, range.from, range.to),
     [transactions, settings, range]
+  );
+
+  // Previous equal-length period for delta % comparison
+  const prevMetrics = useMemo(() => {
+    const startMs = Date.parse(range.from);
+    const endMs = Date.parse(range.to);
+    const spanDays = Math.max(1, Math.round((endMs - startMs) / 86_400_000) + 1);
+    const prevTo = shiftDateFrom(range.from, -1);
+    const prevFrom = shiftDateFrom(range.from, -spanDays);
+    return computePeriodMetrics(transactions, settings, prevFrom, prevTo);
+  }, [transactions, settings, range]);
+
+  const salesDeltaPct = useMemo(() => {
+    if (prevMetrics.salesTotalKgs <= 0) return null;
+    return Math.round(((metrics.salesTotalKgs - prevMetrics.salesTotalKgs) / prevMetrics.salesTotalKgs) * 100);
+  }, [metrics.salesTotalKgs, prevMetrics.salesTotalKgs]);
+
+  const calendar = useMemo(
+    () => buildMonthCalendar(transactions, settings, calMonth),
+    [transactions, settings, calMonth]
   );
 
   const wallets = useMemo(
@@ -274,7 +330,21 @@ export function CashboxPage() {
           <h2 className="font-bold text-base">Итог за период ({range.from === range.to ? range.from : `${range.from} — ${range.to}`})</h2>
           <div className="space-y-3">
             <div className="p-3.5 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)]">
-              <div className="text-xs text-[var(--ink-muted)]">Продано ({metrics.salesCount} чеков)</div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-[var(--ink-muted)]">Продано ({metrics.salesCount} чеков)</span>
+                {salesDeltaPct !== null && (
+                  <span
+                    className={`inline-flex items-center gap-0.5 text-[11px] font-bold px-2 py-0.5 rounded-full tabular-nums ${
+                      salesDeltaPct >= 0
+                        ? 'bg-[var(--success-bg)] text-[var(--success-ink)]'
+                        : 'bg-[var(--danger-bg)] text-[var(--danger-ink)]'
+                    }`}
+                  >
+                    {salesDeltaPct >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                    {salesDeltaPct > 0 ? `+${salesDeltaPct}%` : `${salesDeltaPct}%`}
+                  </span>
+                )}
+              </div>
               <div className="text-2xl font-extrabold tabular-nums mt-0.5">{formatMoney(metrics.salesTotalKgs)}</div>
               <div className="text-xs text-[var(--ink-soft)] mt-0.5">
                 Из них в долг: <strong>{formatMoney(metrics.salesCreditKgs)}</strong>
@@ -353,6 +423,105 @@ export function CashboxPage() {
               ))}
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Monthly Sales Calendar Heatmap */}
+      <div className="dp-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Calendar className="w-4 h-4 text-[var(--green)]" />
+            <h2 className="font-bold text-base">Календарь продаж</h2>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCalMonth((m) => shiftYearMonth(m, -1))}
+              className="p-1.5 rounded-lg border border-[var(--line)] hover:bg-[var(--surface-hover)] cursor-pointer"
+              title="Предыдущий месяц"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="text-sm font-bold min-w-[130px] text-center">
+              {RU_MONTHS[calendar.monthIdx]} {calendar.year}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCalMonth((m) => shiftYearMonth(m, 1))}
+              className="p-1.5 rounded-lg border border-[var(--line)] hover:bg-[var(--surface-hover)] cursor-pointer"
+              title="Следующий месяц"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2 text-xs">
+          <div className="px-3 py-1.5 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)]">
+            <span className="text-[var(--ink-muted)]">За месяц: </span>
+            <strong className="tabular-nums">{formatMoney(calendar.totalSales)}</strong>
+          </div>
+          <div className="px-3 py-1.5 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)]">
+            <span className="text-[var(--ink-muted)]">Средний день: </span>
+            <strong className="tabular-nums">{formatMoney(calendar.avgSales)}</strong>
+          </div>
+          {calendar.bestDay && calendar.bestDay.sales > 0 && (
+            <div className="px-3 py-1.5 rounded-xl bg-[var(--green-soft)] border border-[var(--green-border)] text-[var(--green)]">
+              <span>Лучший день ({formatDateRu(calendar.bestDay.date).slice(0, 5)}): </span>
+              <strong className="tabular-nums">{formatMoney(calendar.bestDay.sales)}</strong>
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-7 gap-1.5 text-center">
+          {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((wd) => (
+            <div key={wd} className="text-[11px] font-bold text-[var(--ink-muted)] pb-1">
+              {wd}
+            </div>
+          ))}
+          {Array.from({ length: calendar.leadingBlanks }).map((_, i) => (
+            <div key={`blank-${i}`} />
+          ))}
+          {calendar.days.map((d) => {
+            const ratio = calendar.maxSales > 0 ? d.sales / calendar.maxSales : 0;
+            const selected = range.from === d.date && range.to === d.date;
+            const isToday = d.date === today;
+            const alpha = d.sales > 0 ? 0.1 + ratio * 0.45 : 0;
+            return (
+              <button
+                key={d.date}
+                type="button"
+                onClick={() => {
+                  setCustomFrom(d.date);
+                  setCustomTo(d.date);
+                  setPeriod('custom');
+                }}
+                style={
+                  d.sales > 0
+                    ? { backgroundColor: `rgba(37, 99, 235, ${alpha.toFixed(2)})` }
+                    : undefined
+                }
+                className={`p-2 rounded-xl border text-left transition-all cursor-pointer min-h-[58px] flex flex-col justify-between ${
+                  selected
+                    ? 'border-[var(--green)] ring-2 ring-[var(--green)]/30'
+                    : isToday
+                      ? 'border-[var(--green-border)]'
+                      : 'border-[var(--line)] hover:border-[var(--green-border)]'
+                }`}
+                title={`${formatDateRu(d.date)}: ${formatMoney(d.sales)} (${d.count} чеков)`}
+              >
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className={`font-bold ${isToday ? 'text-[var(--green)]' : ''}`}>{d.day}</span>
+                  {d.count > 0 && (
+                    <span className="text-[9px] text-[var(--ink-muted)]">{d.count}ч</span>
+                  )}
+                </div>
+                <div className="text-[10px] sm:text-[11px] font-extrabold tabular-nums truncate">
+                  {d.sales > 0 ? formatMoney(d.sales, 'KGS', true).replace(' сом', '') : '—'}
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 

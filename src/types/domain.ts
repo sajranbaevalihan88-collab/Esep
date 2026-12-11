@@ -235,7 +235,7 @@ export interface CatalogOrder {
   buyerName: string;
   buyerPhone: string;
   address: string;
-  source: 'catalog' | 'whatsapp' | 'instagram' | 'telegram' | 'manual';
+  source: 'catalog' | 'whatsapp' | 'instagram' | 'telegram' | '2gis' | 'tiktok' | 'manual';
   items: LineItem[];
   total: number;
   notes: string;

@@ -1,13 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Building2,
+  Calendar,
+  Camera,
   CreditCard,
   Edit3,
   FileText,
   MessageCircle,
   Phone,
   Plus,
+  RotateCcw,
   Search,
   ShoppingCart,
   SlidersHorizontal,
@@ -18,19 +22,24 @@ import { useApp } from '../context/AppContext';
 import { saveEntity } from '../db/database';
 import type { Currency, Customer, CustomerBranch } from '../types/domain';
 import {
+  addDaysIso,
   buildWhatsAppUrl,
   computeCustomerLedger,
+  extractFirstName,
   fillMessageTemplate,
   formatDateRu,
   formatMoney,
+  nextFridayIso,
   nowLocalIso,
   uid,
 } from '../utils/finance';
+import { compressImageFile } from '../utils/image';
 
 export function CustomersPage() {
   const {
     customers,
     transactions,
+    staff,
     settings,
     currentStaff,
     setQuickModal,
@@ -42,6 +51,9 @@ export function CustomersPage() {
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'debtors' | 'overdue' | 'wholesale'>('all');
+  const [staffFilter, setStaffFilter] = useState<string>('all');
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyTab, setHistoryTab] = useState<'all' | 'sales' | 'payments'>('all');
   const [selectedId, setSelectedId] = useState<string | null>(customers[0]?.id || null);
   const [editing, setEditing] = useState<Partial<Customer> | null>(null);
 
@@ -56,6 +68,7 @@ export function CustomersPage() {
         if (filter === 'debtors' && row.balance <= 0) return false;
         if (filter === 'overdue' && !row.isOverdue) return false;
         if (filter === 'wholesale' && !row.customer.isWholesale) return false;
+        if (staffFilter !== 'all' && row.customer.createdById !== staffFilter) return false;
         if (!q) return true;
         return (
           row.customer.name.toLowerCase().includes(q) ||
@@ -64,10 +77,40 @@ export function CustomersPage() {
         );
       })
       .sort((a, b) => b.balanceKgs - a.balanceKgs);
-  }, [customers, transactions, settings.fxRates, search, filter]);
+  }, [customers, transactions, settings.fxRates, search, filter, staffFilter]);
 
   const activeRow =
     enriched.find((r) => r.customer.id === selectedId) || enriched[0] || null;
+
+  const filteredHistory = useMemo(() => {
+    if (!activeRow) return [];
+    const q = historySearch.trim().toLowerCase();
+    return activeRow.history.filter((h) => {
+      if (historyTab === 'sales' && h.tx.type !== 'sale') return false;
+      if (historyTab === 'payments' && h.tx.type !== 'payment_in') return false;
+      if (!q) return true;
+      return (
+        h.tx.number.toLowerCase().includes(q) ||
+        (h.tx.notes || '').toLowerCase().includes(q) ||
+        (h.tx.branchName || '').toLowerCase().includes(q) ||
+        h.tx.items.some((it) => it.name.toLowerCase().includes(q))
+      );
+    });
+  }, [activeRow, historySearch, historyTab]);
+
+  const setQuickDueDate = async (customer: Customer, dueDate?: string) => {
+    await saveEntity(
+      'customers',
+      { ...customer, dueDate: dueDate || undefined },
+      {
+        actorName: currentStaff.name,
+        actorRole: currentStaff.role,
+        action: 'update_due_date',
+        summary: `Срок оплаты ${customer.name}: ${dueDate || 'снят'}`,
+      }
+    );
+    notify(dueDate ? `Срок оплаты установлен: ${formatDateRu(dueDate)}` : 'Срок оплаты снят', 'info');
+  };
 
   const totalDebtKgs = Math.round(
     customers.reduce(
@@ -102,7 +145,14 @@ export function CustomersPage() {
             Общий долг клиентов: <strong className="text-[var(--danger-ink)]">{formatMoney(totalDebtKgs)}</strong> · Поддержка объектов/филиалов, лимитов и актов сверки
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => setQuickModal({ kind: 'notebook_import', kindMode: 'customers' })}
+            className="px-3.5 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
+          >
+            <BookOpen className="w-4 h-4 text-[var(--green)]" />
+            Из тетради
+          </button>
           <button
             onClick={() => setQuickModal({ kind: 'payment_in' })}
             className="px-3.5 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
@@ -148,6 +198,21 @@ export function CustomersPage() {
             {f.label}
           </button>
         ))}
+        {staff.length > 1 && (
+          <select
+            className="dp-input w-auto py-2 text-xs font-semibold"
+            value={staffFilter}
+            onChange={(e) => setStaffFilter(e.target.value)}
+            title="Кто вносил клиента"
+          >
+            <option value="all">Все сотрудники</option>
+            {staff.map((s) => (
+              <option key={s.id} value={s.id}>
+                Вносил: {s.name}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       {/* Master-Detail Layout */}
@@ -167,28 +232,37 @@ export function CustomersPage() {
                     selected ? 'bg-[var(--green-soft)]' : 'hover:bg-[var(--surface-hover)]'
                   }`}
                 >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-bold text-sm truncate">{row.customer.name}</span>
-                      {row.customer.isWholesale && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--green-soft)] text-[var(--green)]">
-                          ОПТ
-                        </span>
-                      )}
-                      {row.customer.branches.length > 0 && (
-                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--surface-soft)] border border-[var(--line)]">
-                          {row.customer.branches.length} объ.
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs text-[var(--ink-muted)] mt-0.5 truncate">
-                      {row.customer.phone || row.customer.address || 'Без контактов'}
-                    </div>
-                    {row.isOverdue && (
-                      <div className="text-[11px] font-bold text-[var(--danger-ink)] mt-1 flex items-center gap-1">
-                        <AlertTriangle className="w-3 h-3" /> Просрочка {row.overdueDays} дн.
-                      </div>
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    {row.customer.photoDataUrl && (
+                      <img
+                        src={row.customer.photoDataUrl}
+                        alt=""
+                        className="w-9 h-9 rounded-full object-cover border border-[var(--line)] shrink-0 mt-0.5"
+                      />
                     )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-bold text-sm truncate">{row.customer.name}</span>
+                        {row.customer.isWholesale && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--green-soft)] text-[var(--green)]">
+                            ОПТ
+                          </span>
+                        )}
+                        {row.customer.branches.length > 0 && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--surface-soft)] border border-[var(--line)]">
+                            {row.customer.branches.length} объ.
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-[var(--ink-muted)] mt-0.5 truncate">
+                        {row.customer.phone || row.customer.address || 'Без контактов'}
+                      </div>
+                      {row.isOverdue && (
+                        <div className="text-[11px] font-bold text-[var(--danger-ink)] mt-1 flex items-center gap-1">
+                          <AlertTriangle className="w-3 h-3" /> Просрочка {row.overdueDays} дн.
+                        </div>
+                      )}
+                    </div>
                   </div>
                   <div className="text-right shrink-0 tabular-nums">
                     <div
@@ -220,22 +294,31 @@ export function CustomersPage() {
             <div className="dp-card p-5 space-y-5">
               {/* Customer Top Bar */}
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-xl font-extrabold">{activeRow.customer.name}</h2>
-                    {activeRow.customer.isWholesale && (
-                      <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--green-soft)] text-[var(--green)]">
-                        Оптовые цены
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-xs text-[var(--ink-muted)] mt-1 flex flex-wrap gap-3">
-                    {activeRow.customer.phone && (
-                      <span className="flex items-center gap-1">
-                        <Phone className="w-3.5 h-3.5" /> {activeRow.customer.phone}
-                      </span>
-                    )}
-                    {activeRow.customer.address && <span>{activeRow.customer.address}</span>}
+                <div className="flex items-center gap-3">
+                  {activeRow.customer.photoDataUrl && (
+                    <img
+                      src={activeRow.customer.photoDataUrl}
+                      alt={activeRow.customer.name}
+                      className="w-12 h-12 rounded-full object-cover border border-[var(--line)] shrink-0"
+                    />
+                  )}
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-xl font-extrabold">{activeRow.customer.name}</h2>
+                      {activeRow.customer.isWholesale && (
+                        <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--green-soft)] text-[var(--green)]">
+                          Оптовые цены
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-[var(--ink-muted)] mt-1 flex flex-wrap gap-3">
+                      {activeRow.customer.phone && (
+                        <span className="flex items-center gap-1">
+                          <Phone className="w-3.5 h-3.5" /> {activeRow.customer.phone}
+                        </span>
+                      )}
+                      {activeRow.customer.address && <span>{activeRow.customer.address}</span>}
+                    </div>
                   </div>
                 </div>
                 <button
@@ -290,6 +373,43 @@ export function CustomersPage() {
                   </div>
                 )}
 
+                {/* Quick Due-Date Chips */}
+                {activeRow.balance > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] pt-1">
+                    <span className="text-[var(--ink-muted)] flex items-center gap-1 mr-1">
+                      <Calendar className="w-3.5 h-3.5" /> Срок оплаты:
+                    </span>
+                    {[
+                      { label: '+3 дня', date: addDaysIso(3) },
+                      { label: '+7 дней', date: addDaysIso(7) },
+                      { label: '+14 дней', date: addDaysIso(14) },
+                      { label: 'Пятница', date: nextFridayIso() },
+                    ].map((chip) => (
+                      <button
+                        key={chip.label}
+                        type="button"
+                        onClick={() => void setQuickDueDate(activeRow.customer, chip.date)}
+                        className={`px-2 py-0.5 rounded-full border font-semibold cursor-pointer transition-colors ${
+                          activeRow.customer.dueDate === chip.date
+                            ? 'bg-[var(--green)] text-white border-[var(--green)]'
+                            : 'bg-[var(--card)] border-[var(--line)] hover:border-[var(--green)]'
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                    {activeRow.customer.dueDate && (
+                      <button
+                        type="button"
+                        onClick={() => void setQuickDueDate(activeRow.customer, undefined)}
+                        className="px-2 py-0.5 rounded-full text-[var(--ink-muted)] hover:text-[var(--danger-ink)] cursor-pointer"
+                      >
+                        Сбросить
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* Action buttons */}
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button
@@ -311,7 +431,7 @@ export function CustomersPage() {
                     href={buildWhatsAppUrl(
                       activeRow.customer.phone,
                       fillMessageTemplate(settings.invoiceSettings.whatsappDebtTemplate, {
-                        клиент: activeRow.customer.name,
+                        клиент: extractFirstName(activeRow.customer.name),
                         магазин: settings.storeName,
                         долг: formatMoney(Math.max(0, activeRow.balance), activeRow.customer.currency),
                         mbank: settings.paymentDetails.mbank || settings.phone,
@@ -321,13 +441,22 @@ export function CustomersPage() {
                     rel="noreferrer"
                     className="px-3.5 py-2 rounded-xl bg-[#25d366] text-white text-xs font-bold flex items-center gap-1.5"
                   >
-                    <MessageCircle className="w-3.5 h-3.5" /> Напомнить в WhatsApp
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    {activeRow.customer.phone ? 'Напомнить в WhatsApp' : 'Выбрать чат в WhatsApp'}
                   </a>
                   <button
                     onClick={() => setPrintPayload({ kind: 'statement', customer: activeRow.customer })}
                     className="px-3 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
                   >
                     <FileText className="w-3.5 h-3.5" /> Акт сверки
+                  </button>
+                  <button
+                    onClick={() =>
+                      setQuickModal({ kind: 'return_items', mode: 'customer', customerId: activeRow.customer.id })
+                    }
+                    className="px-3 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-[var(--danger-ink)]" /> Возврат
                   </button>
                   <button
                     onClick={() => setQuickModal({ kind: 'adjustment', customerId: activeRow.customer.id })}
@@ -363,11 +492,50 @@ export function CustomersPage() {
               )}
 
               {/* Running Balance History */}
-              <div>
-                <h3 className="font-bold text-sm mb-2">История операций и остаток долга</h3>
-                {activeRow.history.length === 0 ? (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-bold text-sm">История операций и остаток долга</h3>
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { id: 'all', label: 'Все' },
+                        { id: 'sales', label: 'Продажи' },
+                        { id: 'payments', label: 'Оплаты' },
+                      ] as const
+                    ).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setHistoryTab(t.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                          historyTab === t.id
+                            ? 'bg-[var(--green)] text-white'
+                            : 'bg-[var(--surface-soft)] text-[var(--ink-soft)] hover:bg-[var(--surface-hover)]'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {activeRow.history.length > 0 && (
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      className="dp-input pl-8 py-1.5 text-xs"
+                      placeholder="Поиск в истории по товару, номеру или заметке..."
+                      value={historySearch}
+                      onChange={(e) => setHistorySearch(e.target.value)}
+                    />
+                  </div>
+                )}
+
+                {filteredHistory.length === 0 ? (
                   <div className="text-xs text-[var(--ink-muted)] py-6 text-center border border-dashed border-[var(--line)] rounded-xl">
-                    Операций с этим клиентом ещё нет
+                    {activeRow.history.length === 0
+                      ? 'Операций с этим клиентом ещё нет'
+                      : 'По фильтру операций не найдено'}
                   </div>
                 ) : (
                   <div className="overflow-x-auto border border-[var(--line)] rounded-xl">
@@ -378,10 +546,11 @@ export function CustomersPage() {
                           <th className="py-2 px-3 text-right">Сумма</th>
                           <th className="py-2 px-3 text-right">Изм. долга</th>
                           <th className="py-2 px-3 text-right">Остаток после</th>
+                          <th className="py-2 px-2 text-right w-10" />
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--line)]">
-                        {activeRow.history.map((h) => (
+                        {filteredHistory.map((h) => (
                           <tr
                             key={h.tx.id}
                             onClick={() => setPrintPayload({ kind: 'transaction', tx: h.tx })}
@@ -394,7 +563,9 @@ export function CustomersPage() {
                                   ? 'Продажа'
                                   : h.tx.type === 'payment_in'
                                     ? 'Оплата'
-                                    : 'Корректировка'}
+                                    : h.tx.type === 'return_customer'
+                                      ? 'Возврат'
+                                      : 'Корректировка'}
                               </div>
                               <div className="text-[11px] text-[var(--ink-muted)]">
                                 {formatDateRu(h.tx.date, true)} {h.tx.branchName ? `· ${h.tx.branchName}` : ''}
@@ -413,6 +584,22 @@ export function CustomersPage() {
                             </td>
                             <td className="py-2.5 px-3 text-right font-extrabold tabular-nums">
                               {formatMoney(h.balanceAfter, activeRow.customer.currency)}
+                            </td>
+                            <td className="py-2.5 px-2 text-right">
+                              {h.tx.type === 'sale' && !h.tx.voided && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setPosPrefill({ editTxId: h.tx.id });
+                                    setPage('pos');
+                                  }}
+                                  className="p-1.5 rounded-lg hover:bg-[var(--green-soft)] text-[var(--green)] cursor-pointer"
+                                  title="Исправить продажу"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))}
@@ -487,6 +674,7 @@ function CustomerEditorModal({
       isWholesale: Boolean(form.isWholesale),
       isChain: Boolean((form.branches || []).length > 0),
       branches: form.branches || [],
+      photoDataUrl: form.photoDataUrl,
       openingBalance: Number(form.openingBalance) || 0,
       createdById: form.createdById || currentStaff.id,
       createdAt: form.createdAt || now,
@@ -512,6 +700,49 @@ function CustomerEditorModal({
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto">
+          <div className="flex items-center gap-3">
+            {form.photoDataUrl ? (
+              <img
+                src={form.photoDataUrl}
+                alt=""
+                className="w-14 h-14 rounded-full object-cover border border-[var(--line)] shrink-0"
+              />
+            ) : (
+              <div className="w-14 h-14 rounded-full bg-[var(--surface-soft)] border border-[var(--line)] flex items-center justify-center text-[var(--ink-muted)] shrink-0">
+                <Camera className="w-5 h-5" />
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="px-3 py-1.5 dp-btn-secondary text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5">
+                <Camera className="w-3.5 h-3.5 text-[var(--green)]" />
+                {form.photoDataUrl ? 'Сменить фото' : 'Фото клиента'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const dataUrl = await compressImageFile(file, { maxDim: 320, quality: 0.78 });
+                    setForm((prev) => ({ ...prev, photoDataUrl: dataUrl }));
+                  }}
+                />
+              </label>
+              {form.photoDataUrl && (
+                <button
+                  type="button"
+                  onClick={() => setForm((prev) => ({ ...prev, photoDataUrl: undefined }))}
+                  className="text-xs text-[var(--danger-ink)] hover:underline cursor-pointer"
+                >
+                  Убрать
+                </button>
+              )}
+              <span className="text-[11px] text-[var(--ink-muted)] w-full">
+                Помогает не путать тёзок при быстром поиске на кассе
+              </span>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold mb-1">Имя или компания *</label>

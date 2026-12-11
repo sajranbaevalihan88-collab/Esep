@@ -613,3 +613,77 @@ export function calcLineItem(
     total: Math.round((gross - disc) * 100) / 100,
   };
 }
+
+/**
+ * Extracts polite first name for WhatsApp greetings so internal notes
+ * like "Нурлан (прораб, Дордой)" become "Нурлан".
+ */
+export function extractFirstName(fullName: string): string {
+  const cleaned = (fullName || '').replace(/\([^)]*\)/g, '').trim();
+  if (!cleaned) return 'Клиент';
+  const lower = cleaned.toLowerCase();
+  if (lower.startsWith('осоо') || lower.startsWith('ип ') || lower.startsWith('магазин') || lower.startsWith('тд ')) {
+    return cleaned;
+  }
+  return cleaned.split(/\s+/)[0] || cleaned;
+}
+
+export function addDaysIso(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function nextFridayIso(): string {
+  const d = new Date();
+  const day = d.getDay(); // 0 Sun .. 5 Fri .. 6 Sat
+  const diff = (5 - day + 7) % 7 || 7;
+  d.setDate(d.getDate() + diff);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function buildMonthCalendar(
+  transactions: Transaction[],
+  settings: StoreSettings,
+  yearMonth: string // YYYY-MM
+) {
+  const [yStr, mStr] = yearMonth.split('-');
+  const year = Number(yStr) || new Date().getFullYear();
+  const monthIdx = (Number(mStr) || new Date().getMonth() + 1) - 1;
+  const firstDay = new Date(year, monthIdx, 1);
+  const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+  // Monday-first weekday offset (0 = Mon ... 6 = Sun)
+  const leadingBlanks = (firstDay.getDay() + 6) % 7;
+
+  const days: { date: string; day: number; sales: number; profit: number; count: number }[] = [];
+  let maxSales = 0;
+  let bestDay: { date: string; sales: number } | null = null;
+  let activeDays = 0;
+  let totalSales = 0;
+
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso = `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const m = computePeriodMetrics(transactions, settings, iso, iso);
+    days.push({ date: iso, day: d, sales: m.salesTotalKgs, profit: m.netProfitKgs, count: m.salesCount });
+    if (m.salesTotalKgs > 0) {
+      activeDays++;
+      totalSales += m.salesTotalKgs;
+    }
+    if (m.salesTotalKgs > maxSales) {
+      maxSales = m.salesTotalKgs;
+      bestDay = { date: iso, sales: m.salesTotalKgs };
+    }
+  }
+
+  return {
+    year,
+    monthIdx,
+    leadingBlanks,
+    days,
+    maxSales,
+    bestDay,
+    avgSales: activeDays > 0 ? Math.round(totalSales / activeDays) : 0,
+    totalSales,
+    activeDays,
+  };
+}

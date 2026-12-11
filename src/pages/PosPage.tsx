@@ -3,19 +3,30 @@ import {
   AlertTriangle,
   Barcode,
   Calculator,
+  Calendar,
   Camera,
   Check,
+  Edit3,
   Minus,
   Package,
   Plus,
+  RotateCcw,
   Search,
   ShoppingCart,
+  Tag,
   Trash2,
   UserPlus,
   Weight,
+  X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { createTransactionAtomic, nextDocNumber, saveEntity } from '../db/database';
+import {
+  createTransactionAtomic,
+  nextDocNumber,
+  replaceSaleAtomic,
+  saveEntity,
+} from '../db/database';
+import { UNIT_OPTIONS } from '../types/domain';
 import type {
   Customer,
   LineItem,
@@ -24,6 +35,7 @@ import type {
   Product,
   Quote,
   Transaction,
+  UnitType,
 } from '../types/domain';
 import {
   calcLineItem,
@@ -64,7 +76,11 @@ export function PosPage() {
   const [quickAmount, setQuickAmount] = useState<string>('');
   const [quickDescription, setQuickDescription] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
+  const [saleDateTime, setSaleDateTime] = useState<string>(() => nowLocalIso().slice(0, 16));
   const [partialDeliveryMode, setPartialDeliveryMode] = useState(false);
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [openDiscountItemId, setOpenDiscountItemId] = useState<string | null>(null);
+  const skipPriceRecalcRef = useRef(false);
 
   // Split payments
   const [payments, setPayments] = useState<PaymentSplit[]>([{ method: 'cash', amount: 0 }]);
@@ -75,6 +91,15 @@ export function PosPage() {
   const [newCustName, setNewCustName] = useState('');
   const [newCustPhone, setNewCustPhone] = useState('');
   const [newCustWholesale, setNewCustWholesale] = useState(false);
+
+  // Inline quick product creation (when scanned/searched item not found)
+  const [showNewProduct, setShowNewProduct] = useState(false);
+  const [newProdName, setNewProdName] = useState('');
+  const [newProdBarcode, setNewProdBarcode] = useState('');
+  const [newProdPrice, setNewProdPrice] = useState('');
+  const [newProdCost, setNewProdCost] = useState('');
+  const [newProdStock, setNewProdStock] = useState('10');
+  const [newProdUnit, setNewProdUnit] = useState<UnitType>('шт');
 
   // Photo attachment
   const [photoDataUrl, setPhotoDataUrl] = useState('');
@@ -91,12 +116,57 @@ export function PosPage() {
   const [calcPackArea, setCalcPackArea] = useState('1.44');
   const [calcMarginPct, setCalcMarginPct] = useState('10');
 
-  // Handle prefill from Quote or Catalog Order
+  const resetForm = () => {
+    setEditingTx(null);
+    setCart([]);
+    setQuickAmount('');
+    setQuickDescription('');
+    setReceiptDiscount('0');
+    setNotes('');
+    setPhotoDataUrl('');
+    setPartialDeliveryMode(false);
+    setLinkedQuoteId(undefined);
+    setLinkedOrderId(undefined);
+    setOpenDiscountItemId(null);
+    setSaleDateTime(nowLocalIso().slice(0, 16));
+    setAutoFullPay('cash');
+  };
+
+  // Handle prefill from Edit Sale, Quote, Catalog Order, or Customer
   useEffect(() => {
     if (!posPrefill) return;
-    if (posPrefill.quoteId) {
+    if (posPrefill.editTxId) {
+      const tx = transactions.find((x) => x.id === posPrefill.editTxId);
+      if (tx && tx.type === 'sale') {
+        skipPriceRecalcRef.current = true;
+        setEditingTx(tx);
+        setCustomerId(tx.customerId || '');
+        setBranchName(tx.branchName || '');
+        setSaleDateTime(tx.date ? tx.date.slice(0, 16) : nowLocalIso().slice(0, 16));
+        setReceiptDiscount(String(tx.discount || 0));
+        setNotes(tx.notes || '');
+        setLinkedQuoteId(tx.quoteId);
+        if (tx.items.length > 0) {
+          setMode('items');
+          setCart(tx.items.map((it) => ({ ...it })));
+          setPartialDeliveryMode(tx.deliveryStatus === 'partial' || tx.deliveryStatus === 'stored');
+        } else {
+          setMode('amount');
+          setQuickAmount(String(tx.subtotal || tx.total));
+          setQuickDescription('');
+        }
+        if (tx.payments.length === 0) {
+          setAutoFullPay('credit');
+          setPayments([]);
+        } else {
+          setAutoFullPay('custom');
+          setPayments(tx.payments.map((p) => ({ ...p })));
+        }
+      }
+    } else if (posPrefill.quoteId) {
       const q = quotes.find((x) => x.id === posPrefill.quoteId);
       if (q) {
+        setEditingTx(null);
         setCustomerId(q.customerId || '');
         setBranchName(q.branchName || '');
         setCart(q.items.map((it) => ({ ...it, deliveredQty: it.qty })));
@@ -108,6 +178,7 @@ export function PosPage() {
     } else if (posPrefill.orderId) {
       const o = orders.find((x) => x.id === posPrefill.orderId);
       if (o) {
+        setEditingTx(null);
         setCart(o.items.map((it) => ({ ...it, deliveredQty: it.qty })));
         setNotes(`По заказу ${o.number} (${o.buyerName}, ${o.buyerPhone}, ${o.address})`);
         setLinkedOrderId(o.id);
@@ -117,7 +188,7 @@ export function PosPage() {
       setCustomerId(posPrefill.customerId);
     }
     setPosPrefill(null);
-  }, [posPrefill, quotes, orders, setPosPrefill]);
+  }, [posPrefill, transactions, quotes, orders, setPosPrefill]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === customerId),
@@ -142,6 +213,10 @@ export function PosPage() {
 
   // Recalculate cart unit prices whenever currency or retail/wholesale tier changes
   useEffect(() => {
+    if (skipPriceRecalcRef.current) {
+      skipPriceRecalcRef.current = false;
+      return;
+    }
     setCart((prev) => {
       if (prev.length === 0) return prev;
       return prev.map((item) => {
@@ -374,6 +449,56 @@ export function PosPage() {
     notify(`Клиент «${cust.name}» создан и выбран!`);
   };
 
+  const createQuickProduct = async () => {
+    if (!newProdName.trim()) {
+      notify('Укажите название товара', 'error');
+      return;
+    }
+    const retailPrice = Math.max(0, Number(newProdPrice) || 0);
+    const purchasePrice = Math.max(0, Number(newProdCost) || 0);
+    const stock = Math.max(0, Number(newProdStock) || 0);
+    const now = nowLocalIso();
+    const skuCode = newProdBarcode.trim() || `SKU-${String(products.length + 1).padStart(4, '0')}`;
+    const prod: Product = {
+      id: uid('prd'),
+      name: newProdName.trim(),
+      sku: skuCode,
+      barcode: newProdBarcode.trim(),
+      category: settings.productCategories[0] || 'Общее',
+      unit: newProdUnit,
+      retailPrice,
+      wholesalePrice: retailPrice,
+      purchasePrice,
+      purchaseCurrency: 'KGS',
+      stock,
+      reservedStock: 0,
+      minStock: 2,
+      packQty: 1,
+      weightKg: 0,
+      aliases: '',
+      showInCatalog: true,
+      catalogOrder: products.length + 1,
+      archived: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await saveEntity('products', prod, {
+      actorName: currentStaff.name,
+      actorRole: currentStaff.role,
+      action: 'create_product',
+      summary: `Быстрое создание товара на кассе: ${prod.name}`,
+    });
+    addProductToCart(prod, 1);
+    setShowNewProduct(false);
+    setNewProdName('');
+    setNewProdBarcode('');
+    setNewProdPrice('');
+    setNewProdCost('');
+    setNewProdStock('10');
+    setSearch('');
+    notify(`Товар «${prod.name}» создан и добавлен в корзину`);
+  };
+
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -396,14 +521,18 @@ export function PosPage() {
       return;
     }
 
-    // Enforce negative-stock permission rule
+    // Enforce negative-stock permission rule (accounting for original qty when editing)
     if (mode === 'items' && !currentStaff.permissions.canSellNegative) {
       for (const item of cart) {
         if (!item.productId) continue;
         const prod = products.find((p) => p.id === item.productId);
-        if (prod && item.qty > prod.stock) {
+        const prevQty = editingTx
+          ? editingTx.items.filter((x) => x.productId === item.productId).reduce((s, x) => s + x.qty, 0)
+          : 0;
+        const available = (prod?.stock || 0) + prevQty;
+        if (prod && item.qty > available) {
           notify(
-            `Недостаточно товара «${prod.name}» на складе (доступно ${formatNumber(prod.stock)} ${prod.unit}). Ваша роль не позволяет продавать в минус.`,
+            `Недостаточно товара «${prod.name}» на складе (доступно ${formatNumber(available)} ${prod.unit}). Ваша роль не позволяет продавать в минус.`,
             'error'
           );
           return;
@@ -420,7 +549,7 @@ export function PosPage() {
         idx === 0 && changeDue > 0 ? { ...p, amount: Math.max(0, p.amount - changeDue) } : p
       );
 
-    let docId: string | undefined;
+    let docId: string | undefined = editingTx?.documentId;
     if (photoDataUrl) {
       docId = uid('doc');
       await saveEntity('documents', {
@@ -452,11 +581,16 @@ export function PosPage() {
       itemsToSave.length > 0 &&
       itemsToSave.every((i) => (i.deliveredQty ?? 0) === 0);
 
+    const effectiveDate =
+      saleDateTime && saleDateTime.length >= 16
+        ? `${saleDateTime.slice(0, 16)}:00`
+        : nowLocalIso();
+
     const tx: Transaction = {
-      id: uid('tx'),
-      number: await nextDocNumber('ПР'),
+      id: editingTx ? editingTx.id : uid('tx'),
+      number: editingTx ? editingTx.number : await nextDocNumber('ПР'),
       type: 'sale',
-      date: nowLocalIso(),
+      date: effectiveDate,
       customerId: selectedCustomer?.id,
       customerName: selectedCustomer?.name || 'Розничный покупатель',
       branchName: branchName || undefined,
@@ -477,33 +611,30 @@ export function PosPage() {
       documentId: docId,
       quoteId: linkedQuoteId,
       notes: (mode === 'amount' && quickDescription ? `${quickDescription}. ` : '') + notes.trim(),
-      staffId: currentStaff.id,
-      staffName: currentStaff.name,
+      staffId: editingTx ? editingTx.staffId : currentStaff.id,
+      staffName: editingTx ? editingTx.staffName : currentStaff.name,
       voided: false,
-      createdAt: nowLocalIso(),
+      createdAt: editingTx ? editingTx.createdAt : nowLocalIso(),
       updatedAt: nowLocalIso(),
     };
 
-    const saved = await createTransactionAtomic(tx, { actorRole: currentStaff.role });
+    const saved = editingTx
+      ? await replaceSaleAtomic(editingTx.id, tx, currentStaff)
+      : await createTransactionAtomic(tx, { actorRole: currentStaff.role });
 
-    if (linkedOrderId) {
+    if (!editingTx && linkedOrderId) {
       const ord = orders.find((o) => o.id === linkedOrderId);
       if (ord) {
         await saveEntity('orders', { ...ord, status: 'converted', convertedTxId: saved.id });
       }
     }
 
-    notify(`Продажа ${saved.number} на ${formatMoney(saved.total, saved.currency)} оформлена!`);
-    setCart([]);
-    setQuickAmount('');
-    setQuickDescription('');
-    setReceiptDiscount('0');
-    setNotes('');
-    setPhotoDataUrl('');
-    setPartialDeliveryMode(false);
-    setLinkedQuoteId(undefined);
-    setLinkedOrderId(undefined);
-    setAutoFullPay('cash');
+    notify(
+      editingTx
+        ? `Продажа ${saved.number} обновлена (${formatMoney(saved.total, saved.currency)})`
+        : `Продажа ${saved.number} на ${formatMoney(saved.total, saved.currency)} оформлена!`
+    );
+    resetForm();
     setPrintPayload({ kind: 'transaction', tx: saved, format: 'a4' });
   };
 
@@ -547,9 +678,29 @@ export function PosPage() {
 
   return (
     <div className="space-y-4">
+      {editingTx && (
+        <div className="p-3.5 rounded-xl bg-[var(--warn-bg)] border border-[var(--warn-border)] text-[var(--warn-ink)] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 font-semibold">
+            <Edit3 className="w-4 h-4 shrink-0" />
+            <span>
+              Редактирование продажи <strong>{editingTx.number}</strong> · остатки на складе и долг клиента пересчитаются автоматически
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={resetForm}
+            className="px-2.5 py-1 rounded-lg bg-[var(--card)] border border-[var(--line)] text-[var(--ink)] font-semibold hover:bg-[var(--surface-hover)] cursor-pointer flex items-center gap-1"
+          >
+            <X className="w-3.5 h-3.5" /> Отменить
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">Новая продажа</h1>
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">
+            {editingTx ? `Исправление ${editingTx.number}` : 'Новая продажа'}
+          </h1>
           <p className="text-xs text-[var(--ink-muted)]">
             Оформление продажи, смешанная оплата и печать накладной
           </p>
@@ -717,23 +868,32 @@ export function PosPage() {
                           : 'bg-[var(--surface-soft)] border-[var(--line)] hover:border-[var(--green-border)] hover:bg-[var(--card)]'
                       }`}
                     >
-                      <div>
-                        <div className="flex items-start justify-between gap-1.5">
-                          <span className="text-[10px] font-mono text-[var(--ink-muted)]">{p.sku}</span>
-                          <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums ${
-                              p.stock <= 0
-                                ? 'bg-[var(--danger-bg)] text-[var(--danger-ink)]'
-                                : low
-                                  ? 'bg-[var(--warn-bg)] text-[var(--warn-ink)]'
-                                  : 'bg-[var(--success-bg)] text-[var(--success-ink)]'
-                            }`}
-                          >
-                            {formatNumber(p.stock)} {p.unit}
-                          </span>
-                        </div>
-                        <div className="font-semibold text-[13px] leading-snug mt-1 line-clamp-2">
-                          {p.name}
+                      <div className="flex items-start gap-2.5">
+                        {p.photoDataUrl && (
+                          <img
+                            src={p.photoDataUrl}
+                            alt=""
+                            className="w-11 h-11 rounded-lg object-cover border border-[var(--line)] shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-1.5">
+                            <span className="text-[10px] font-mono text-[var(--ink-muted)] truncate">{p.sku}</span>
+                            <span
+                              className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums shrink-0 ${
+                                p.stock <= 0
+                                  ? 'bg-[var(--danger-bg)] text-[var(--danger-ink)]'
+                                  : low
+                                    ? 'bg-[var(--warn-bg)] text-[var(--warn-ink)]'
+                                    : 'bg-[var(--success-bg)] text-[var(--success-ink)]'
+                              }`}
+                            >
+                              {formatNumber(p.stock)} {p.unit}
+                            </span>
+                          </div>
+                          <div className="font-semibold text-[13px] leading-snug mt-1 line-clamp-2">
+                            {p.name}
+                          </div>
                         </div>
                       </div>
                       <div className="flex items-end justify-between gap-1 pt-1 border-t border-[var(--line)]/70">
@@ -758,6 +918,108 @@ export function PosPage() {
                     </button>
                   );
                 })}
+                {filteredProducts.length === 0 && (
+                  <div className="sm:col-span-2 lg:col-span-3 p-5 rounded-xl border border-dashed border-[var(--line)] bg-[var(--surface-soft)] text-center space-y-3">
+                    <div className="text-sm font-semibold text-[var(--ink-soft)]">
+                      {search.trim()
+                        ? `Товар «${search.trim()}» не найден на складе`
+                        : 'На складе пока нет товаров'}
+                    </div>
+                    {!showNewProduct ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const q = search.trim();
+                          const looksLikeCode = /^[0-9A-Za-z-]{4,}$/.test(q);
+                          setNewProdBarcode(looksLikeCode ? q : '');
+                          setNewProdName(looksLikeCode ? '' : q);
+                          setShowNewProduct(true);
+                        }}
+                        className="px-4 py-2 dp-btn-primary text-xs inline-flex items-center gap-1.5"
+                      >
+                        <Plus className="w-4 h-4" /> Создать товар и добавить в чек
+                      </button>
+                    ) : (
+                      <div className="max-w-md mx-auto text-left p-3.5 rounded-xl bg-[var(--card)] border border-[var(--line)] space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold">Быстрое создание товара</span>
+                          <button
+                            type="button"
+                            onClick={() => setShowNewProduct(false)}
+                            className="p-1 text-[var(--ink-muted)] cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <input
+                          className="dp-input py-1.5 text-xs"
+                          placeholder="Название товара *"
+                          value={newProdName}
+                          onChange={(e) => setNewProdName(e.target.value)}
+                          autoFocus
+                        />
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            className="dp-input py-1.5 text-xs"
+                            placeholder="Штрихкод / артикул"
+                            value={newProdBarcode}
+                            onChange={(e) => setNewProdBarcode(e.target.value)}
+                          />
+                          <select
+                            className="dp-input py-1.5 text-xs"
+                            value={newProdUnit}
+                            onChange={(e) => setNewProdUnit(e.target.value as UnitType)}
+                          >
+                            {UNIT_OPTIONS.map((u) => (
+                              <option key={u} value={u}>{u}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                          <div>
+                            <label className="text-[10px] text-[var(--ink-muted)] block">Цена продажи</label>
+                            <input
+                              type="number"
+                              step="any"
+                              className="dp-input py-1 text-xs font-bold"
+                              placeholder="0"
+                              value={newProdPrice}
+                              onChange={(e) => setNewProdPrice(e.target.value)}
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-[var(--ink-muted)] block">Закуп</label>
+                            <input
+                              type="number"
+                              step="any"
+                              className="dp-input py-1 text-xs"
+                              placeholder="0"
+                              value={newProdCost}
+                              onChange={(e) => setNewProdCost(e.target.value)}
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-[var(--ink-muted)] block">Остаток</label>
+                            <input
+                              type="number"
+                              step="any"
+                              className="dp-input py-1 text-xs"
+                              value={newProdStock}
+                              onChange={(e) => setNewProdStock(e.target.value)}
+                            />
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void createQuickProduct()}
+                          className="w-full py-2 dp-btn-primary text-xs"
+                        >
+                          Создать и добавить в чек
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -841,21 +1103,30 @@ export function PosPage() {
               </button>
             </div>
 
-            <select
-              className="dp-input font-medium"
-              value={customerId}
-              onChange={(e) => setCustomerId(e.target.value)}
-            >
-              <option value="">Розничный покупатель (без регистрации)</option>
-              {customers.map((c) => {
-                const bal = computeCustomerLedger(c, transactions, settings.fxRates).balance;
-                return (
-                  <option key={c.id} value={c.id}>
-                    {c.name} {c.isWholesale ? '★ ОПТ' : ''} {bal > 0 ? `· долг ${formatMoney(bal, c.currency)}` : ''}
-                  </option>
-                );
-              })}
-            </select>
+            <div className="flex items-center gap-2">
+              {selectedCustomer?.photoDataUrl && (
+                <img
+                  src={selectedCustomer.photoDataUrl}
+                  alt={selectedCustomer.name}
+                  className="w-9 h-9 rounded-full object-cover border border-[var(--line)] shrink-0"
+                />
+              )}
+              <select
+                className="dp-input font-medium flex-1"
+                value={customerId}
+                onChange={(e) => setCustomerId(e.target.value)}
+              >
+                <option value="">Розничный покупатель (без регистрации)</option>
+                {customers.map((c) => {
+                  const bal = computeCustomerLedger(c, transactions, settings.fxRates).balance;
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {c.name} {c.isWholesale ? '★ ОПТ' : ''} {bal > 0 ? `· долг ${formatMoney(bal, c.currency)}` : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
 
             {selectedCustomer && selectedCustomer.branches.length > 0 && (
               <select
@@ -944,15 +1215,32 @@ export function PosPage() {
                               </div>
                             )}
                           </div>
-                          <button
-                            onClick={() => setCart((prev) => prev.filter((x) => x.id !== item.id))}
-                            className="text-[var(--danger-ink)] p-1 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenDiscountItemId((cur) => (cur === item.id ? null : item.id))
+                              }
+                              className={`p-1 rounded-md cursor-pointer ${
+                                item.discount > 0
+                                  ? 'text-[var(--green)] bg-[var(--green-soft)]'
+                                  : 'text-[var(--ink-muted)] hover:bg-[var(--surface-hover)]'
+                              }`}
+                              title="Скидка на позицию"
+                            >
+                              <Tag className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCart((prev) => prev.filter((x) => x.id !== item.id))}
+                              className="text-[var(--danger-ink)] p-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center justify-between gap-1.5">
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
@@ -969,15 +1257,15 @@ export function PosPage() {
                                   )
                                 )
                               }
-                              className="w-7 h-7 rounded-lg border border-[var(--control-border)] bg-[var(--card)] flex items-center justify-center cursor-pointer"
+                              className="w-6 h-6 rounded-lg border border-[var(--control-border)] bg-[var(--card)] flex items-center justify-center cursor-pointer"
                             >
-                              <Minus className="w-3.5 h-3.5" />
+                              <Minus className="w-3 h-3" />
                             </button>
                             <input
                               type="number"
                               step="any"
                               min="0.01"
-                              className="w-16 text-center dp-input py-1 px-1 text-xs font-bold tabular-nums"
+                              className="w-14 text-center dp-input py-1 px-1 text-xs font-bold tabular-nums"
                               value={item.qty}
                               onChange={(e) => {
                                 const v = Math.max(0.01, Number(e.target.value) || 0);
@@ -1009,19 +1297,19 @@ export function PosPage() {
                                   )
                                 )
                               }
-                              className="w-7 h-7 rounded-lg border border-[var(--control-border)] bg-[var(--card)] flex items-center justify-center cursor-pointer"
+                              className="w-6 h-6 rounded-lg border border-[var(--control-border)] bg-[var(--card)] flex items-center justify-center cursor-pointer"
                             >
-                              <Plus className="w-3.5 h-3.5" />
+                              <Plus className="w-3 h-3" />
                             </button>
-                            <span className="text-[11px] text-[var(--ink-muted)] ml-0.5">{item.unit}</span>
+                            <span className="text-[11px] text-[var(--ink-muted)]">{item.unit}</span>
                           </div>
 
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1">
                             <input
                               type="number"
                               step="any"
                               className="w-20 text-right dp-input py-1 px-1.5 text-xs tabular-nums"
-                              value={item.unitPrice}
+                              value={Math.round(item.unitPrice * 100) / 100}
                               onChange={(e) => {
                                 const price = Math.max(0, Number(e.target.value) || 0);
                                 setCart((prev) =>
@@ -1030,11 +1318,74 @@ export function PosPage() {
                               }}
                               title="Цена за единицу"
                             />
-                            <span className="text-xs font-extrabold tabular-nums min-w-[74px] text-right">
-                              {formatMoney(item.total, saleCurrency)}
-                            </span>
+                            <input
+                              type="number"
+                              step="any"
+                              min="0"
+                              className="w-24 text-right dp-input py-1 px-1.5 text-xs font-extrabold tabular-nums text-[var(--green)]"
+                              value={item.total}
+                              onChange={(e) => {
+                                const desired = Math.max(0, Number(e.target.value) || 0);
+                                setCart((prev) =>
+                                  prev.map((x) => {
+                                    if (x.id !== item.id) return x;
+                                    const nextUnitPrice =
+                                      x.qty > 0 ? Math.round((desired / x.qty) * 10000) / 10000 : 0;
+                                    return {
+                                      ...x,
+                                      unitPrice: nextUnitPrice,
+                                      discount: 0,
+                                      total: Math.round(desired * 100) / 100,
+                                    };
+                                  })
+                                );
+                              }}
+                              title="Сумма по строке — можно вписать круглую сумму, цена пересчитается"
+                            />
                           </div>
                         </div>
+
+                        {(openDiscountItemId === item.id || item.discount > 0) && (
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--line)] text-[11px]">
+                            <span className="text-[var(--ink-muted)]">Скидка на позицию ({saleCurrency}):</span>
+                            <div className="flex items-center gap-1.5">
+                              {[5, 10].map((pct) => (
+                                <button
+                                  key={pct}
+                                  type="button"
+                                  onClick={() =>
+                                    setCart((prev) =>
+                                      prev.map((x) =>
+                                        x.id === item.id
+                                          ? calcLineItem({
+                                              ...x,
+                                              discount: Math.round((x.qty * x.unitPrice * pct) / 100),
+                                            })
+                                          : x
+                                      )
+                                    )
+                                  }
+                                  className="px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--line)] hover:border-[var(--green)] text-[10px] font-bold cursor-pointer"
+                                >
+                                  −{pct}%
+                                </button>
+                              ))}
+                              <input
+                                type="number"
+                                step="any"
+                                min="0"
+                                className="w-20 text-right dp-input py-0.5 px-1.5 text-xs font-semibold tabular-nums"
+                                value={item.discount || 0}
+                                onChange={(e) => {
+                                  const d = Math.max(0, Number(e.target.value) || 0);
+                                  setCart((prev) =>
+                                    prev.map((x) => (x.id === item.id ? calcLineItem({ ...x, discount: d }) : x))
+                                  );
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
 
                         {partialDeliveryMode && (
                           <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--line)] text-[11px]">
@@ -1223,12 +1574,24 @@ export function PosPage() {
             )}
           </div>
 
-          <input
-            className="dp-input text-xs"
-            placeholder="Комментарий (водитель, доставка, объект...)"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="relative">
+              <Calendar className="w-3.5 h-3.5 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="datetime-local"
+                className="dp-input pl-8 text-xs"
+                value={saleDateTime}
+                onChange={(e) => setSaleDateTime(e.target.value)}
+                title="Дата и время продажи"
+              />
+            </div>
+            <input
+              className="dp-input text-xs"
+              placeholder="Комментарий (водитель, доставка...)"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </div>
 
           <div className="flex gap-2">
             <button
@@ -1237,17 +1600,27 @@ export function PosPage() {
               className="flex-1 py-3 px-4 dp-btn-primary text-sm flex items-center justify-center gap-2 shadow-md"
             >
               <Check className="w-4 h-4 text-white" />
-              Оформить продажу
+              {editingTx ? 'Сохранить изменения' : 'Оформить продажу'}
             </button>
-            {mode === 'items' && (
+            {mode === 'items' && !editingTx && (
               <button
                 type="button"
                 onClick={() => void saveAsQuote()}
-                className="py-3 px-3.5 dp-btn-secondary text-xs font-bold flex items-center gap-1.5"
+                className="py-3 px-3 dp-btn-secondary text-xs font-bold flex items-center gap-1"
                 title="Сохранить как смету / коммерческое предложение без списания со склада"
               >
                 <Calculator className="w-4 h-4 text-[var(--green)]" />
-                В смету
+                <span className="hidden sm:inline">Смета</span>
+              </button>
+            )}
+            {(cart.length > 0 || quickAmount || notes || editingTx) && (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="py-3 px-3 dp-btn-secondary text-xs font-semibold flex items-center gap-1 text-[var(--ink-muted)]"
+                title="Очистить форму продажи"
+              >
+                <RotateCcw className="w-4 h-4" />
               </button>
             )}
           </div>

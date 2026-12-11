@@ -42,6 +42,8 @@ export type QuickModalType =
   | { kind: 'withdrawal' }
   | { kind: 'purchase'; supplierId?: string; prefillItems?: { productId: string; qty: number }[] }
   | { kind: 'adjustment'; customerId?: string }
+  | { kind: 'return_items'; mode: 'customer' | 'supplier'; customerId?: string; supplierId?: string }
+  | { kind: 'notebook_import'; kindMode: 'customers' | 'suppliers' }
   | { kind: 'staff_switch' };
 
 export type PrintPayload =
@@ -90,8 +92,8 @@ interface AppContextValue {
   setPrintPayload: (p: PrintPayload) => void;
   commandOpen: boolean;
   setCommandOpen: (open: boolean) => void;
-  posPrefill: { quoteId?: string; orderId?: string; customerId?: string; documentId?: string } | null;
-  setPosPrefill: (p: { quoteId?: string; orderId?: string; customerId?: string; documentId?: string } | null) => void;
+  posPrefill: { quoteId?: string; orderId?: string; customerId?: string; documentId?: string; editTxId?: string } | null;
+  setPosPrefill: (p: { quoteId?: string; orderId?: string; customerId?: string; documentId?: string; editTxId?: string } | null) => void;
   toasts: ToastItem[];
   notify: (message: string, tone?: ToastItem['tone']) => void;
   canInstallPwa: boolean;
@@ -137,6 +139,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     orderId?: string;
     customerId?: string;
     documentId?: string;
+    editTxId?: string;
   } | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);

@@ -1,18 +1,41 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Camera, Check, Lock, Plus, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  BookOpen,
+  Camera,
+  Check,
+  Lock,
+  Plus,
+  RotateCcw,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { createTransactionAtomic, nextDocNumber, saveEntity } from '../db/database';
-import type { Currency, LineItem, PaymentMethod, Transaction } from '../types/domain';
+import type {
+  Currency,
+  Customer,
+  LineItem,
+  PaymentMethod,
+  Supplier,
+  Transaction,
+} from '../types/domain';
 import {
   calcLineItem,
   computeCustomerLedger,
   computeSupplierLedger,
   computeWalletBalances,
   convertCurrency,
+  formatDateRu,
   formatMoney,
+  formatNumber,
+  fromKgs,
   getFxRate,
+  getProductCostKgs,
   nowLocalIso,
   PAYMENT_METHOD_LABELS,
+  todayIsoDate,
+  toKgs,
   uid,
 } from '../utils/finance';
 import { ROLE_PRESETS } from '../db/seed';
@@ -21,23 +44,23 @@ export function QuickModals() {
   const {
     quickModal,
     setQuickModal,
-    customers,
-    suppliers,
-    products,
-    transactions,
-    settings,
     staff,
     currentStaff,
     switchStaff,
     notify,
-    setPrintPayload,
   } = useApp();
 
   if (!quickModal) return null;
 
+  const isWide = quickModal.kind === 'notebook_import' || quickModal.kind === 'return_items';
+
   return (
     <div className="no-print fixed inset-0 z-[85] flex items-center justify-center p-3 sm:p-5 bg-black/50 backdrop-blur-xs">
-      <div className="w-full max-w-xl dp-card overflow-hidden shadow-2xl max-h-[92vh] flex flex-col">
+      <div
+        className={`w-full ${
+          isWide ? 'max-w-3xl' : 'max-w-xl'
+        } dp-card overflow-hidden shadow-2xl max-h-[92vh] flex flex-col`}
+      >
         {quickModal.kind === 'payment_in' && (
           <PaymentInForm initialCustomerId={quickModal.customerId} onClose={() => setQuickModal(null)} />
         )}
@@ -59,6 +82,20 @@ export function QuickModals() {
         {quickModal.kind === 'adjustment' && (
           <AdjustmentForm initialCustomerId={quickModal.customerId} onClose={() => setQuickModal(null)} />
         )}
+        {quickModal.kind === 'return_items' && (
+          <ReturnItemsModal
+            mode={quickModal.mode}
+            initialCustomerId={quickModal.customerId}
+            initialSupplierId={quickModal.supplierId}
+            onClose={() => setQuickModal(null)}
+          />
+        )}
+        {quickModal.kind === 'notebook_import' && (
+          <NotebookImportModal
+            initialMode={quickModal.kindMode}
+            onClose={() => setQuickModal(null)}
+          />
+        )}
         {quickModal.kind === 'staff_switch' && (
           <StaffPinSwitcher
             staff={staff}
@@ -75,14 +112,6 @@ export function QuickModals() {
       </div>
     </div>
   );
-
-  // Nested helper components have direct access via useApp if needed, kept modular below:
-  void customers;
-  void suppliers;
-  void products;
-  void transactions;
-  void settings;
-  void setPrintPayload;
 }
 
 function ModalHeader({ title, subtitle, onClose }: { title: string; subtitle?: string; onClose: () => void }) {
@@ -105,10 +134,24 @@ function PaymentInForm({ initialCustomerId, onClose }: { initialCustomerId?: str
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [reference, setReference] = useState('');
+  const [dateTime, setDateTime] = useState(() => nowLocalIso().slice(0, 16));
   const [notes, setNotes] = useState('');
 
   const selected = customers.find((c) => c.id === customerId);
   const ledger = selected ? computeCustomerLedger(selected, transactions, settings.fxRates) : null;
+
+  const duplicateRefTx = useMemo(() => {
+    const q = reference.trim().toLowerCase();
+    if (q.length < 3) return null;
+    return (
+      transactions.find(
+        (t) =>
+          !t.deletedAt &&
+          !t.voided &&
+          t.payments.some((p) => (p.reference || '').trim().toLowerCase() === q)
+      ) || null
+    );
+  }, [reference, transactions]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -119,11 +162,12 @@ function PaymentInForm({ initialCustomerId, onClose }: { initialCustomerId?: str
     }
     const rate = getFxRate(selected.currency, settings.fxRates);
     const totalKgs = Math.round(num * rate);
+    const effectiveDate = dateTime && dateTime.length >= 16 ? `${dateTime.slice(0, 16)}:00` : nowLocalIso();
     const tx: Transaction = {
       id: uid('tx'),
       number: await nextDocNumber('ОП'),
       type: 'payment_in',
-      date: nowLocalIso(),
+      date: effectiveDate,
       customerId: selected.id,
       customerName: selected.name,
       currency: selected.currency,
@@ -219,15 +263,35 @@ function PaymentInForm({ initialCustomerId, onClose }: { initialCustomerId?: str
         </div>
 
         {method !== 'cash' && method !== 'usd_cash' && (
-          <div>
-            <label className="block text-xs font-semibold mb-1.5">Номер перевода / чека (для проверки дублей)</label>
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold">Номер перевода / чека (для проверки дублей)</label>
             <input className="dp-input" placeholder="Напр. MB-901234" value={reference} onChange={(e) => setReference(e.target.value)} />
+            {duplicateRefTx && (
+              <div className="p-2.5 rounded-xl bg-[var(--warn-bg)] border border-[var(--warn-border)] text-[var(--warn-ink)] text-xs flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  Такой номер перевода уже использовался в операции <strong>{duplicateRefTx.number}</strong> от{' '}
+                  {formatDateRu(duplicateRefTx.date, true)} ({formatMoney(duplicateRefTx.total, duplicateRefTx.currency)}). Проверьте, не дубль ли это!
+                </span>
+              </div>
+            )}
           </div>
         )}
 
-        <div>
-          <label className="block text-xs font-semibold mb-1.5">Комментарий</label>
-          <input className="dp-input" placeholder="Необязательно" value={notes} onChange={(e) => setNotes(e.target.value)} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Дата и время</label>
+            <input
+              type="datetime-local"
+              className="dp-input text-xs"
+              value={dateTime}
+              onChange={(e) => setDateTime(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Комментарий</label>
+            <input className="dp-input" placeholder="Необязательно" value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </div>
         </div>
       </div>
       <div className="px-5 py-3.5 border-t border-[var(--line)] flex justify-end gap-2 bg-[var(--surface-soft)]">
@@ -248,6 +312,7 @@ function PaymentOutForm({ initialSupplierId, onClose }: { initialSupplierId?: st
   const [supplierId, setSupplierId] = useState(initialSupplierId || suppliers[0]?.id || '');
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('cash');
+  const [dateTime, setDateTime] = useState(() => nowLocalIso().slice(0, 16));
   const [notes, setNotes] = useState('');
 
   const selected = suppliers.find((s) => s.id === supplierId);
@@ -266,11 +331,12 @@ function PaymentOutForm({ initialSupplierId, onClose }: { initialSupplierId?: st
       return;
     }
     const totalKgs = Math.round(numAmount * rate);
+    const effectiveDate = dateTime && dateTime.length >= 16 ? `${dateTime.slice(0, 16)}:00` : nowLocalIso();
     const tx: Transaction = {
       id: uid('tx'),
       number: await nextDocNumber('ПЛ'),
       type: 'payment_out',
-      date: nowLocalIso(),
+      date: effectiveDate,
       supplierId: selected.id,
       supplierName: selected.name,
       currency: selected.currency,
@@ -377,9 +443,15 @@ function PaymentOutForm({ initialSupplierId, onClose }: { initialSupplierId?: st
           </div>
         )}
 
-        <div>
-          <label className="block text-xs font-semibold mb-1.5">Комментарий</label>
-          <input className="dp-input" placeholder="Например: оплата за партию арматуры" value={notes} onChange={(e) => setNotes(e.target.value)} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Дата и время</label>
+            <input type="datetime-local" className="dp-input text-xs" value={dateTime} onChange={(e) => setDateTime(e.target.value)} />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Комментарий</label>
+            <input className="dp-input" placeholder="Например: оплата за партию арматуры" value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </div>
         </div>
       </div>
       <div className="px-5 py-3.5 border-t border-[var(--line)] flex justify-end gap-2 bg-[var(--surface-soft)]">
@@ -396,6 +468,7 @@ function ExpenseForm({ documentId, onClose }: { documentId?: string; onClose: ()
   const [category, setCategory] = useState(settings.expenseCategories[0] || 'Аренда');
   const [customCategory, setCustomCategory] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('cash');
+  const [dateTime, setDateTime] = useState(() => nowLocalIso().slice(0, 16));
   const [notes, setNotes] = useState('');
   const [photoDataUrl, setPhotoDataUrl] = useState<string>('');
 
@@ -440,11 +513,12 @@ function ExpenseForm({ documentId, onClose }: { documentId?: string; onClose: ()
       linkedDocId = docId;
     }
 
+    const effectiveDate = dateTime && dateTime.length >= 16 ? `${dateTime.slice(0, 16)}:00` : nowLocalIso();
     const tx: Transaction = {
       id: uid('tx'),
       number: await nextDocNumber('РС'),
       type: 'expense',
-      date: nowLocalIso(),
+      date: effectiveDate,
       currency: 'KGS',
       fxRate: 1,
       items: [],
@@ -520,9 +594,15 @@ function ExpenseForm({ documentId, onClose }: { documentId?: string; onClose: ()
           )}
         </div>
 
-        <div>
-          <label className="block text-xs font-semibold mb-1.5">Комментарий</label>
-          <input className="dp-input" placeholder="За что именно (необязательно)" value={notes} onChange={(e) => setNotes(e.target.value)} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Дата и время</label>
+            <input type="datetime-local" className="dp-input text-xs" value={dateTime} onChange={(e) => setDateTime(e.target.value)} />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Комментарий</label>
+            <input className="dp-input" placeholder="За что именно (необязательно)" value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </div>
         </div>
 
         <div>
@@ -811,6 +891,7 @@ function PurchaseModal({
   const [paidNow, setPaidNow] = useState('0');
   const [payMethod, setPayMethod] = useState<PaymentMethod>('cash');
   const [updateCost, setUpdateCost] = useState(true);
+  const [dateTime, setDateTime] = useState(() => nowLocalIso().slice(0, 16));
   const [notes, setNotes] = useState('');
   const [pickProductId, setPickProductId] = useState(products[0]?.id || '');
 
@@ -888,11 +969,12 @@ function PurchaseModal({
     const totalKgs = Math.round(total * fxRate);
     const paidKgs = Math.round(paid * fxRate);
 
+    const effectiveDate = dateTime && dateTime.length >= 16 ? `${dateTime.slice(0, 16)}:00` : nowLocalIso();
     const tx: Transaction = {
       id: uid('tx'),
       number: await nextDocNumber('ПХ'),
       type: 'purchase',
-      date: nowLocalIso(),
+      date: effectiveDate,
       supplierId: selectedSup?.id,
       supplierName: selectedSup?.name || 'Разовый поставщик',
       currency,
@@ -1072,11 +1154,704 @@ function PurchaseModal({
           </div>
         </div>
 
-        <input className="dp-input" placeholder="Комментарий к поставке" value={notes} onChange={(e) => setNotes(e.target.value)} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <input type="datetime-local" className="dp-input text-xs" value={dateTime} onChange={(e) => setDateTime(e.target.value)} />
+          <input className="dp-input" placeholder="Комментарий к поставке" value={notes} onChange={(e) => setNotes(e.target.value)} />
+        </div>
       </div>
       <div className="px-5 py-3.5 border-t border-[var(--line)] flex justify-end gap-2 bg-[var(--surface-soft)]">
         <button type="button" onClick={onClose} className="px-4 py-2 dp-btn-secondary text-sm">Отмена</button>
         <button type="submit" className="px-5 py-2 dp-btn-primary text-sm">Оприходовать на склад</button>
+      </div>
+    </form>
+  );
+}
+
+function ReturnItemsModal({
+  mode,
+  initialCustomerId,
+  initialSupplierId,
+  onClose,
+}: {
+  mode: 'customer' | 'supplier';
+  initialCustomerId?: string;
+  initialSupplierId?: string;
+  onClose: () => void;
+}) {
+  const { customers, suppliers, products, transactions, settings, currentStaff, notify } = useApp();
+  const [customerId, setCustomerId] = useState(initialCustomerId || '');
+  const [supplierId, setSupplierId] = useState(initialSupplierId || suppliers[0]?.id || '');
+  const [settlement, setSettlement] = useState<'reduce_debt' | 'money'>('reduce_debt');
+  const [payMethod, setPayMethod] = useState<PaymentMethod>('cash');
+  const [notes, setNotes] = useState('');
+  const [dateTime, setDateTime] = useState(() => nowLocalIso().slice(0, 16));
+  const [pickProductId, setPickProductId] = useState('');
+  const [rows, setRows] = useState<
+    { id: string; productId: string; name: string; unit: LineItem['unit']; qty: number; unitPrice: number; costPriceKgs: number; weightKg: number }[]
+  >([]);
+
+  const selectedCustomer = customers.find((c) => c.id === customerId);
+  const selectedSupplier = suppliers.find((s) => s.id === supplierId);
+  const currency: Currency =
+    mode === 'customer' ? selectedCustomer?.currency || 'KGS' : selectedSupplier?.currency || 'KGS';
+  const fxRate = getFxRate(currency, settings.fxRates);
+
+  // Suggest items previously sold to customer or purchased from supplier
+  const suggestedItems = useMemo(() => {
+    const map = new Map<string, { productId: string; name: string; unit: LineItem['unit']; unitPrice: number; totalQty: number }>();
+    const targetType = mode === 'customer' ? 'sale' : 'purchase';
+    for (const tx of transactions) {
+      if (tx.deletedAt || tx.voided || tx.type !== targetType) continue;
+      if (mode === 'customer' && customerId && tx.customerId !== customerId) continue;
+      if (mode === 'supplier' && supplierId && tx.supplierId !== supplierId) continue;
+      for (const it of tx.items) {
+        if (!it.productId) continue;
+        const prev = map.get(it.productId);
+        map.set(it.productId, {
+          productId: it.productId,
+          name: it.name,
+          unit: it.unit,
+          unitPrice: it.unitPrice,
+          totalQty: (prev?.totalQty || 0) + it.qty,
+        });
+      }
+    }
+    return Array.from(map.values()).slice(0, 10);
+  }, [transactions, mode, customerId, supplierId]);
+
+  const activeProducts = useMemo(() => products.filter((p) => !p.archived), [products]);
+
+  const addItem = (productId: string, customPrice?: number) => {
+    const p = activeProducts.find((x) => x.id === productId);
+    if (!p) return;
+    setRows((prev) => {
+      const existing = prev.find((r) => r.productId === p.id);
+      if (existing) {
+        return prev.map((r) => (r.id === existing.id ? { ...r, qty: r.qty + 1 } : r));
+      }
+      const defaultPrice =
+        customPrice ??
+        (mode === 'customer'
+          ? fromKgs(
+              selectedCustomer?.isWholesale && p.wholesalePrice > 0 ? p.wholesalePrice : p.retailPrice,
+              currency,
+              settings.fxRates
+            )
+          : convertCurrency(p.purchasePrice, p.purchaseCurrency, currency, settings.fxRates));
+      return [
+        ...prev,
+        {
+          id: uid('ret'),
+          productId: p.id,
+          name: p.name,
+          unit: p.unit,
+          qty: 1,
+          unitPrice: defaultPrice,
+          costPriceKgs: getProductCostKgs(p, settings.fxRates),
+          weightKg: p.weightKg,
+        },
+      ];
+    });
+  };
+
+  const total = Math.round(rows.reduce((sum, r) => sum + r.qty * r.unitPrice, 0) * 100) / 100;
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (rows.length === 0 || total <= 0) {
+      notify('Добавьте хотя бы один товар к возврату', 'error');
+      return;
+    }
+    if (mode === 'customer' && settlement === 'reduce_debt' && !selectedCustomer) {
+      notify('Для уменьшения долга выберите клиента (или переключите на возврат денег из кассы)', 'error');
+      return;
+    }
+    if (mode === 'supplier' && !selectedSupplier) {
+      notify('Выберите поставщика', 'error');
+      return;
+    }
+
+    const items: LineItem[] = rows.map((r) =>
+      calcLineItem({
+        id: r.id,
+        productId: r.productId,
+        name: r.name,
+        unit: r.unit,
+        qty: r.qty,
+        unitPrice: r.unitPrice,
+        costPriceKgs: r.costPriceKgs,
+        discount: 0,
+        weightKg: r.weightKg,
+      })
+    );
+
+    const totalKgs = Math.round(total * fxRate);
+    const totalCostKgs = Math.round(rows.reduce((sum, r) => sum + r.costPriceKgs * r.qty, 0));
+    const effectiveDate = dateTime && dateTime.length >= 16 ? `${dateTime.slice(0, 16)}:00` : nowLocalIso();
+
+    const isMoneyRefund = settlement === 'money';
+    const tx: Transaction = {
+      id: uid('tx'),
+      number: await nextDocNumber(mode === 'customer' ? 'ВЗ' : 'ВП'),
+      type: mode === 'customer' ? 'return_customer' : 'return_supplier',
+      date: effectiveDate,
+      customerId: mode === 'customer' ? selectedCustomer?.id : undefined,
+      customerName: mode === 'customer' ? selectedCustomer?.name || 'Розничный покупатель' : undefined,
+      supplierId: mode === 'supplier' ? selectedSupplier?.id : undefined,
+      supplierName: mode === 'supplier' ? selectedSupplier?.name : undefined,
+      currency,
+      fxRate,
+      items,
+      subtotal: total,
+      discount: 0,
+      total,
+      totalKgs,
+      paidAmount: isMoneyRefund ? total : 0,
+      paidKgs: isMoneyRefund ? totalKgs : 0,
+      debtDelta: isMoneyRefund ? 0 : -total,
+      payments: isMoneyRefund ? [{ method: payMethod, amount: total }] : [],
+      totalCostKgs,
+      totalWeightKg: Math.round(items.reduce((a, i) => a + i.qty * i.weightKg, 0)),
+      notes: notes.trim() || (mode === 'customer' ? 'Возврат товара от клиента' : 'Возврат товара поставщику'),
+      staffId: currentStaff.id,
+      staffName: currentStaff.name,
+      voided: false,
+      createdAt: nowLocalIso(),
+      updatedAt: nowLocalIso(),
+    };
+
+    await createTransactionAtomic(tx, { actorRole: currentStaff.role });
+    notify(
+      mode === 'customer'
+        ? `Возврат ${tx.number} на ${formatMoney(total, currency)} оформлен, остатки возвращены на склад`
+        : `Возврат поставщику ${tx.number} на ${formatMoney(total, currency)} оформлен, товар списан со склада`
+    );
+    onClose();
+  };
+
+  return (
+    <form onSubmit={submit} className="flex flex-col flex-1 overflow-hidden">
+      <ModalHeader
+        title={mode === 'customer' ? 'Возврат товара от клиента' : 'Возврат товара поставщику'}
+        subtitle={
+          mode === 'customer'
+            ? 'Товар вернётся на склад, а долг уменьшится или деньги спишутся из кассы'
+            : 'Товар спишется со склада, а долг поставщику уменьшится'
+        }
+        onClose={onClose}
+      />
+      <div className="p-5 space-y-4 overflow-y-auto">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {mode === 'customer' ? (
+            <div>
+              <label className="block text-xs font-semibold mb-1.5">Клиент</label>
+              <select className="dp-input" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+                <option value="">Розничный покупатель (возврат из кассы)</option>
+                {customers.map((c) => {
+                  const bal = computeCustomerLedger(c, transactions, settings.fxRates).balance;
+                  return (
+                    <option key={c.id} value={c.id}>
+                      {c.name} {bal > 0 ? `(Долг: ${formatMoney(bal, c.currency)})` : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-semibold mb-1.5">Поставщик</label>
+              <select className="dp-input" value={supplierId} onChange={(e) => setSupplierId(e.target.value)} required>
+                <option value="">— Выберите поставщика —</option>
+                {suppliers.map((s) => {
+                  const bal = computeSupplierLedger(s, transactions, settings.fxRates).balance;
+                  return (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.currency}) · Долг: {formatMoney(bal, s.currency)}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          )}
+          <div>
+            <label className="block text-xs font-semibold mb-1.5">Дата и время</label>
+            <input type="datetime-local" className="dp-input text-xs" value={dateTime} onChange={(e) => setDateTime(e.target.value)} />
+          </div>
+        </div>
+
+        {suggestedItems.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+              {mode === 'customer' ? 'Ранее проданные этому клиенту' : 'Ранее закупали у этого поставщика'}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {suggestedItems.map((s) => (
+                <button
+                  key={s.productId}
+                  type="button"
+                  onClick={() => addItem(s.productId, s.unitPrice)}
+                  className="px-2.5 py-1 rounded-lg bg-[var(--surface-soft)] border border-[var(--line)] hover:border-[var(--green)] text-xs font-medium cursor-pointer"
+                >
+                  + {s.name} ({formatMoney(s.unitPrice, currency)})
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="flex gap-2">
+          <select
+            className="dp-input flex-1 text-xs"
+            value={pickProductId}
+            onChange={(e) => setPickProductId(e.target.value)}
+          >
+            <option value="">— Выберите товар для возврата —</option>
+            {activeProducts.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} (ост: {formatNumber(p.stock)} {p.unit})
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => {
+              if (pickProductId) addItem(pickProductId);
+            }}
+            className="px-3.5 py-2 dp-btn-primary text-xs flex items-center gap-1 shrink-0"
+          >
+            <Plus className="w-4 h-4" /> Добавить
+          </button>
+        </div>
+
+        {rows.length > 0 && (
+          <div className="space-y-2">
+            {rows.map((r) => (
+              <div key={r.id} className="p-3 rounded-xl border border-[var(--line)] bg-[var(--surface-soft)] flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold truncate">{r.name}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    step="any"
+                    min="0.01"
+                    className="w-20 dp-input py-1 text-xs text-center font-bold"
+                    value={r.qty}
+                    onChange={(e) =>
+                      setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, qty: Math.max(0.01, Number(e.target.value) || 0) } : x)))
+                    }
+                  />
+                  <span className="text-[11px] text-[var(--ink-muted)]">{r.unit} ×</span>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0"
+                    className="w-24 dp-input py-1 text-xs text-right font-semibold"
+                    value={r.unitPrice}
+                    onChange={(e) =>
+                      setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, unitPrice: Math.max(0, Number(e.target.value) || 0) } : x)))
+                    }
+                  />
+                  <span className="text-xs font-extrabold tabular-nums min-w-[74px] text-right">
+                    {formatMoney(r.qty * r.unitPrice, currency)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setRows((prev) => prev.filter((x) => x.id !== r.id))}
+                    className="p-1 text-[var(--danger-ink)] cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="p-3.5 rounded-xl bg-[var(--green-soft)] border border-[var(--green-border)] space-y-3">
+          <div className="flex items-center justify-between text-sm font-bold">
+            <span>Сумма возврата:</span>
+            <span className="tabular-nums text-[var(--green)]">{formatMoney(total, currency)}</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setSettlement('reduce_debt')}
+              className={`py-2 px-3 rounded-xl text-xs font-semibold border cursor-pointer ${
+                settlement === 'reduce_debt'
+                  ? 'bg-[var(--green)] text-white border-[var(--green)]'
+                  : 'bg-[var(--card)] border-[var(--line)]'
+              }`}
+            >
+              {mode === 'customer' ? 'В счёт долга клиента' : 'В счёт нашего долга'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettlement('money')}
+              className={`py-2 px-3 rounded-xl text-xs font-semibold border cursor-pointer ${
+                settlement === 'money'
+                  ? 'bg-[var(--green)] text-white border-[var(--green)]'
+                  : 'bg-[var(--card)] border-[var(--line)]'
+              }`}
+            >
+              {mode === 'customer' ? 'Выдать деньги из кассы' : 'Поставщик вернул деньги'}
+            </button>
+          </div>
+          {settlement === 'money' && (
+            <select
+              className="dp-input py-1.5 text-xs"
+              value={payMethod}
+              onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
+            >
+              {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => (
+                <option key={m} value={m}>{PAYMENT_METHOD_LABELS[m].ru}</option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        <input
+          className="dp-input text-xs"
+          placeholder="Причина возврата (брак, не подошёл размер, излишек...)"
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+        />
+      </div>
+      <div className="px-5 py-3.5 border-t border-[var(--line)] flex justify-end gap-2 bg-[var(--surface-soft)]">
+        <button type="button" onClick={onClose} className="px-4 py-2 dp-btn-secondary text-sm">Отмена</button>
+        <button type="submit" className="px-5 py-2 dp-btn-primary text-sm flex items-center gap-1.5">
+          <RotateCcw className="w-4 h-4" /> Провести возврат
+        </button>
+      </div>
+    </form>
+  );
+}
+
+interface NotebookRow {
+  id: string;
+  name: string;
+  amount: string;
+  currency: Currency;
+  date: string;
+  phone: string;
+}
+
+function createEmptyNotebookRow(): NotebookRow {
+  return { id: uid('nb'), name: '', amount: '', currency: 'KGS', date: '', phone: '' };
+}
+
+function NotebookImportModal({
+  initialMode,
+  onClose,
+}: {
+  initialMode: 'customers' | 'suppliers';
+  onClose: () => void;
+}) {
+  const { customers, suppliers, settings, currentStaff, notify } = useApp();
+  const [kindMode, setKindMode] = useState<'customers' | 'suppliers'>(initialMode);
+  const [rows, setRows] = useState<NotebookRow[]>(() =>
+    Array.from({ length: 5 }, () => createEmptyNotebookRow())
+  );
+  const [saving, setSaving] = useState(false);
+
+  const validRows = useMemo(
+    () => rows.filter((r) => r.name.trim() && (Number(r.amount) || 0) > 0),
+    [rows]
+  );
+
+  const totalKgs = useMemo(
+    () =>
+      validRows.reduce(
+        (sum, r) => sum + toKgs(Number(r.amount) || 0, r.currency, settings.fxRates),
+        0
+      ),
+    [validRows, settings.fxRates]
+  );
+
+  const updateRow = (idx: number, patch: Partial<NotebookRow>) => {
+    setRows((prev) => {
+      const next = prev.map((r, i) => (i === idx ? { ...r, ...patch } : r));
+      // Auto-append a fresh row when user starts typing in the last row
+      if (idx === next.length - 1 && (patch.name || patch.amount)) {
+        next.push(createEmptyNotebookRow());
+      }
+      return next;
+    });
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (validRows.length === 0) {
+      notify('Заполните хотя бы одну строку (Имя и Сумма долга)', 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      const now = nowLocalIso();
+      const today = todayIsoDate();
+      let imported = 0;
+
+      for (const row of validRows) {
+        const cleanName = row.name.trim();
+        const amt = Math.max(0, Number(row.amount) || 0);
+        if (!cleanName || amt <= 0) continue;
+
+        if (kindMode === 'customers') {
+          const existing = customers.find((c) => c.name.trim().toLowerCase() === cleanName.toLowerCase());
+          if (existing) {
+            const rate = getFxRate(existing.currency, settings.fxRates);
+            const amtInExisting = convertCurrency(amt, row.currency, existing.currency, settings.fxRates);
+            const tx: Transaction = {
+              id: uid('tx'),
+              number: await nextDocNumber('КР'),
+              type: 'adjustment',
+              date: row.date && row.date <= today ? `${row.date}T12:00:00` : now,
+              customerId: existing.id,
+              customerName: existing.name,
+              currency: existing.currency,
+              fxRate: rate,
+              items: [],
+              subtotal: amtInExisting,
+              discount: 0,
+              total: amtInExisting,
+              totalKgs: Math.round(amtInExisting * rate),
+              paidAmount: 0,
+              paidKgs: 0,
+              debtDelta: amtInExisting,
+              payments: [],
+              totalCostKgs: 0,
+              totalWeightKg: 0,
+              notes: row.date ? `Перенос из тетради (${formatDateRu(row.date)})` : 'Перенос долга из тетради',
+              staffId: currentStaff.id,
+              staffName: currentStaff.name,
+              voided: false,
+              createdAt: now,
+              updatedAt: now,
+            };
+            await createTransactionAtomic(tx, { actorRole: currentStaff.role });
+          } else {
+            const cust: Customer = {
+              id: uid('cus'),
+              name: cleanName,
+              phone: row.phone.trim(),
+              address: '',
+              notes: row.date && row.date <= today ? `Перенос из тетради от ${formatDateRu(row.date)}` : 'Перенос из тетради',
+              currency: row.currency,
+              creditLimit: 0,
+              dueDate: row.date && row.date > today ? row.date : undefined,
+              isWholesale: false,
+              isChain: false,
+              branches: [],
+              openingBalance: amt,
+              createdById: currentStaff.id,
+              createdAt: now,
+              updatedAt: now,
+            };
+            await saveEntity('customers', cust, {
+              actorName: currentStaff.name,
+              actorRole: currentStaff.role,
+              action: 'notebook_import_customer',
+              summary: `Перенос долга из тетради: ${cust.name} · ${formatMoney(amt, cust.currency)}`,
+            });
+          }
+        } else {
+          const existing = suppliers.find((s) => s.name.trim().toLowerCase() === cleanName.toLowerCase());
+          if (existing) {
+            const rate = getFxRate(existing.currency, settings.fxRates);
+            const amtInExisting = convertCurrency(amt, row.currency, existing.currency, settings.fxRates);
+            const tx: Transaction = {
+              id: uid('tx'),
+              number: await nextDocNumber('КР'),
+              type: 'adjustment',
+              date: row.date && row.date <= today ? `${row.date}T12:00:00` : now,
+              supplierId: existing.id,
+              supplierName: existing.name,
+              currency: existing.currency,
+              fxRate: rate,
+              items: [],
+              subtotal: amtInExisting,
+              discount: 0,
+              total: amtInExisting,
+              totalKgs: Math.round(amtInExisting * rate),
+              paidAmount: 0,
+              paidKgs: 0,
+              debtDelta: amtInExisting,
+              payments: [],
+              totalCostKgs: 0,
+              totalWeightKg: 0,
+              notes: row.date ? `Перенос долга из тетради (${formatDateRu(row.date)})` : 'Перенос долга из тетради',
+              staffId: currentStaff.id,
+              staffName: currentStaff.name,
+              voided: false,
+              createdAt: now,
+              updatedAt: now,
+            };
+            await createTransactionAtomic(tx, { actorRole: currentStaff.role });
+          } else {
+            const sup: Supplier = {
+              id: uid('sup'),
+              name: cleanName,
+              phone: row.phone.trim(),
+              address: '',
+              notes: row.date ? `Перенос из тетради (${formatDateRu(row.date)})` : 'Перенос из тетради',
+              currency: row.currency,
+              openingBalance: amt,
+              createdAt: now,
+              updatedAt: now,
+            };
+            await saveEntity('suppliers', sup, {
+              actorName: currentStaff.name,
+              actorRole: currentStaff.role,
+              action: 'notebook_import_supplier',
+              summary: `Перенос долга поставщику из тетради: ${sup.name} · ${formatMoney(amt, sup.currency)}`,
+            });
+          }
+        }
+        imported++;
+      }
+
+      notify(`Перенесено записей: ${imported} на сумму ${formatMoney(totalKgs)}`);
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="flex flex-col flex-1 overflow-hidden">
+      <ModalHeader
+        title="Перенос долгов из тетради"
+        subtitle="Внесите список старых долгов за минуту — без кассовых операций и привязки к товарам"
+        onClose={onClose}
+      />
+      <div className="p-5 space-y-4 overflow-y-auto">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex rounded-xl border border-[var(--line)] overflow-hidden text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setKindMode('customers')}
+              className={`px-3.5 py-2 cursor-pointer ${
+                kindMode === 'customers' ? 'bg-[var(--green)] text-white' : 'bg-[var(--card)]'
+              }`}
+            >
+              Мне должны (клиенты)
+            </button>
+            <button
+              type="button"
+              onClick={() => setKindMode('suppliers')}
+              className={`px-3.5 py-2 cursor-pointer ${
+                kindMode === 'suppliers' ? 'bg-[var(--green)] text-white' : 'bg-[var(--card)]'
+              }`}
+            >
+              Я должен (поставщики)
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRows((prev) => [...prev, createEmptyNotebookRow()])}
+            className="px-3 py-1.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1"
+          >
+            <Plus className="w-3.5 h-3.5" /> Добавить строку
+          </button>
+        </div>
+
+        <div className="overflow-x-auto border border-[var(--line)] rounded-xl">
+          <table className="w-full text-xs">
+            <thead className="bg-[var(--surface-soft)] text-[var(--ink-muted)] border-b border-[var(--line)]">
+              <tr>
+                <th className="text-left px-2.5 py-2 font-semibold">#</th>
+                <th className="text-left px-2 py-2 font-semibold">
+                  {kindMode === 'customers' ? 'Имя клиента *' : 'Поставщик *'}
+                </th>
+                <th className="text-right px-2 py-2 font-semibold">Сумма долга *</th>
+                <th className="text-left px-2 py-2 font-semibold">Валюта</th>
+                <th className="text-left px-2 py-2 font-semibold">Дата / срок</th>
+                <th className="text-left px-2 py-2 font-semibold">Телефон</th>
+                <th className="w-8" />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--line)]">
+              {rows.map((r, idx) => (
+                <tr key={r.id}>
+                  <td className="px-2.5 py-1.5 text-[var(--ink-muted)] tabular-nums">{idx + 1}</td>
+                  <td className="px-1.5 py-1.5">
+                    <input
+                      className="dp-input py-1.5 text-xs min-w-[140px]"
+                      placeholder={kindMode === 'customers' ? 'Азамат (прораб)' : 'ОсОО Снабжение'}
+                      value={r.name}
+                      onChange={(e) => updateRow(idx, { name: e.target.value })}
+                    />
+                  </td>
+                  <td className="px-1.5 py-1.5">
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      className="dp-input py-1.5 text-xs text-right font-bold tabular-nums w-28"
+                      placeholder="0"
+                      value={r.amount}
+                      onChange={(e) => updateRow(idx, { amount: e.target.value })}
+                    />
+                  </td>
+                  <td className="px-1.5 py-1.5">
+                    <select
+                      className="dp-input py-1.5 text-xs w-20"
+                      value={r.currency}
+                      onChange={(e) => updateRow(idx, { currency: e.target.value as Currency })}
+                    >
+                      <option value="KGS">сом</option>
+                      <option value="USD">$</option>
+                      <option value="RUB">₽</option>
+                    </select>
+                  </td>
+                  <td className="px-1.5 py-1.5">
+                    <input
+                      type="date"
+                      className="dp-input py-1.5 text-xs w-32"
+                      value={r.date}
+                      onChange={(e) => updateRow(idx, { date: e.target.value })}
+                    />
+                  </td>
+                  <td className="px-1.5 py-1.5">
+                    <input
+                      className="dp-input py-1.5 text-xs w-32"
+                      placeholder="+996..."
+                      value={r.phone}
+                      onChange={(e) => updateRow(idx, { phone: e.target.value })}
+                    />
+                  </td>
+                  <td className="px-1.5 py-1.5 text-center">
+                    {rows.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setRows((prev) => prev.filter((x) => x.id !== r.id))}
+                        className="p-1 text-[var(--ink-muted)] hover:text-[var(--danger-ink)] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="p-3 rounded-xl bg-[var(--green-soft)] border border-[var(--green-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="flex items-center gap-1.5 font-medium">
+            <BookOpen className="w-4 h-4 text-[var(--green)]" />
+            Если имя уже есть в базе — долг аккуратно добавится к его балансу без дублей.
+          </span>
+          <strong className="text-sm text-[var(--green)] tabular-nums">
+            К переносу: {validRows.length} · {formatMoney(totalKgs)}
+          </strong>
+        </div>
+      </div>
+      <div className="px-5 py-3.5 border-t border-[var(--line)] flex justify-end gap-2 bg-[var(--surface-soft)]">
+        <button type="button" onClick={onClose} className="px-4 py-2 dp-btn-secondary text-sm">Отмена</button>
+        <button type="submit" disabled={saving} className="px-5 py-2 dp-btn-primary text-sm flex items-center gap-1.5">
+          <Check className="w-4 h-4" /> {saving ? 'Сохраняем...' : `Сохранить долги (${validRows.length})`}
+        </button>
       </div>
     </form>
   );

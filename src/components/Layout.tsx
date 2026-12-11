@@ -9,6 +9,7 @@ import {
   CloudOff,
   Download,
   FileSpreadsheet,
+  HelpCircle,
   Home,
   LayoutGrid,
   LogOut,
@@ -67,6 +68,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showAllSimple, setShowAllSimple] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
 
   const badges = useMemo(() => {
     const lowStock = products.filter((p) => !p.archived && p.stock <= p.minStock).length;
@@ -279,18 +281,27 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </nav>
 
         {/* Footer Sync Card & Settings */}
-        <div className="p-3 border-t border-[var(--line)] space-y-2 bg-[var(--surface-soft)]">
-          <button
-            onClick={() => handleNavigate('settings')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13.5px] font-medium transition-colors cursor-pointer ${
-              page === 'settings'
-                ? 'bg-[var(--green-soft)] text-[var(--green)] font-semibold'
-                : 'text-[var(--ink-soft)] hover:bg-[var(--surface-hover)]'
-            }`}
-          >
-            <Settings className="w-[18px] h-[18px]" />
-            <span>{tr('nav_settings')}</span>
-          </button>
+        <div className="p-3 border-t border-[var(--line)] space-y-1.5 bg-[var(--surface-soft)]">
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => handleNavigate('settings')}
+              className={`flex-1 flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13.5px] font-medium transition-colors cursor-pointer ${
+                page === 'settings'
+                  ? 'bg-[var(--green-soft)] text-[var(--green)] font-semibold'
+                  : 'text-[var(--ink-soft)] hover:bg-[var(--surface-hover)]'
+              }`}
+            >
+              <Settings className="w-[18px] h-[18px]" />
+              <span>{tr('nav_settings')}</span>
+            </button>
+            <button
+              onClick={() => setHelpOpen(true)}
+              className="p-2 rounded-xl text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--ink)] cursor-pointer"
+              title="Справка по работе"
+            >
+              <HelpCircle className="w-[18px] h-[18px]" />
+            </button>
+          </div>
 
           {/* Compact Sync & Account Card */}
           <div className="rounded-xl border border-[var(--line)] bg-[var(--card)] p-2.5 text-xs">
@@ -547,6 +558,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <Settings className="w-4 h-4" />
                 <span>{tr('nav_settings')}</span>
               </button>
+              <button
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setHelpOpen(true);
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-[var(--ink-soft)] hover:bg-[var(--surface-hover)]"
+              >
+                <HelpCircle className="w-4 h-4" />
+                <span>Помощь и ответы</span>
+              </button>
             </div>
             <div className="p-3 border-t border-[var(--line)] space-y-2">
               <button
@@ -568,6 +589,61 @@ export function Layout({ children }: { children: React.ReactNode }) {
               >
                 <LogOut className="w-4 h-4" />
                 Выйти из аккаунта
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Help / Quick FAQ Modal */}
+      {helpOpen && (
+        <div className="no-print fixed inset-0 z-[85] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <div className="w-full max-w-lg dp-card overflow-hidden max-h-[88vh] flex flex-col">
+            <div className="px-5 py-4 border-b border-[var(--line)] flex items-center justify-between bg-[var(--surface-soft)]">
+              <div className="flex items-center gap-2">
+                <HelpCircle className="w-5 h-5 text-[var(--green)]" />
+                <h3 className="font-bold text-base">Помощь по работе в Esep</h3>
+              </div>
+              <button onClick={() => setHelpOpen(false)} className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 overflow-y-auto text-xs">
+              {[
+                {
+                  q: 'Как перенести старые долги из бумажной тетради?',
+                  a: 'Откройте «Клиенты и долги» (или «Поставщики») и нажмите кнопку «Из тетради». Впишите имена и суммы в таблицу — всё сохранится одним нажатием без лишних движений по кассе.',
+                },
+                {
+                  q: 'Как оформить частичную или смешанную оплату?',
+                  a: 'В «Кассе / Продаже» выберите режим «Смешанная». Укажите сумму наличными и/или переводом на MBank — остаток автоматически запишется в долг выбранного клиента.',
+                },
+                {
+                  q: 'Как исправить ошибку в уже оформленной продаже?',
+                  a: 'В разделе «Все записи» или в карточке клиента нажмите значок карандаша на нужной продаже. Чек откроется в кассе — исправьте количество, цену или оплату и сохраните, склад и долг пересчитаются сами.',
+                },
+                {
+                  q: 'Как оформить возврат товара от клиента или поставщику?',
+                  a: 'Нажмите «Возврат» в карточке клиента, у поставщика или в разделе «Все записи». При возврате от клиента товар вернётся на склад, а сумма уменьшит долг или спишется из кассы.',
+                },
+                {
+                  q: 'Что делать, если пропал интернет?',
+                  a: 'Продолжайте работать как обычно: продажи, склад и долги сохраняются на устройстве. Как только появится связь, все записи автоматически загрузятся в облако.',
+                },
+                {
+                  q: 'Как добавить свой QR-код MBank / Optima на накладную?',
+                  a: 'Зайдите в «Настройки → Оплата и накладные» и загрузите картинку вашего банковского QR. Он сразу появится на всех печатных накладных A4 и чеках 80мм.',
+                },
+              ].map((item) => (
+                <div key={item.q} className="p-3.5 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] space-y-1">
+                  <div className="font-bold text-[var(--ink)]">{item.q}</div>
+                  <p className="text-[var(--ink-soft)] leading-relaxed">{item.a}</p>
+                </div>
+              ))}
+            </div>
+            <div className="px-5 py-3 border-t border-[var(--line)] flex justify-end bg-[var(--surface-soft)]">
+              <button onClick={() => setHelpOpen(false)} className="px-4 py-2 dp-btn-primary text-xs">
+                Понятно
               </button>
             </div>
           </div>

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CreditCard, Edit3, Phone, Plus, Search, Truck, X } from 'lucide-react';
+import { BookOpen, CreditCard, Edit3, Phone, Plus, RotateCcw, Search, Truck, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { saveEntity } from '../db/database';
 import type { Currency, Supplier } from '../types/domain';
@@ -47,7 +47,13 @@ export function SuppliersPage() {
             Наш общий долг поставщикам: <strong className="text-[var(--warn-ink)]">{formatMoney(totalDebtKgs)}</strong> · Мультивалютный учёт (KGS, USD, RUB)
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => setQuickModal({ kind: 'notebook_import', kindMode: 'suppliers' })}
+            className="px-3.5 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
+          >
+            <BookOpen className="w-4 h-4 text-[var(--green)]" /> Из тетради
+          </button>
           <button
             onClick={() => setQuickModal({ kind: 'purchase' })}
             className="px-3.5 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
@@ -158,6 +164,14 @@ export function SuppliersPage() {
                   >
                     <Truck className="w-3.5 h-3.5 text-[var(--green)]" /> Приход товара
                   </button>
+                  <button
+                    onClick={() =>
+                      setQuickModal({ kind: 'return_items', mode: 'supplier', supplierId: active.supplier.id })
+                    }
+                    className="px-3.5 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-[var(--danger-ink)]" /> Возврат товара
+                  </button>
                 </div>
               </div>
 
@@ -184,7 +198,14 @@ export function SuppliersPage() {
                         <tr key={h.tx.id}>
                           <td className="py-2.5 px-3">
                             <div className="font-semibold">
-                              {h.tx.number} · {h.tx.type === 'purchase' ? 'Приход товара' : 'Наша оплата'}
+                              {h.tx.number} ·{' '}
+                              {h.tx.type === 'purchase'
+                                ? 'Приход товара'
+                                : h.tx.type === 'payment_out'
+                                  ? 'Наша оплата'
+                                  : h.tx.type === 'return_supplier'
+                                    ? 'Возврат поставщику'
+                                    : 'Корректировка'}
                             </div>
                             <div className="text-[11px] text-[var(--ink-muted)]">{formatDateRu(h.tx.date, true)}</div>
                           </td>

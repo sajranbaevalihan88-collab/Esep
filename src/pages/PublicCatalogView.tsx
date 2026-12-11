@@ -11,9 +11,11 @@ interface PublicProduct {
   retailPrice: number;
   stock: number;
   weightKg: number;
+  photoDataUrl?: string;
 }
 
 export function PublicCatalogView({ storeKey }: { storeKey: string }) {
+  const sourceParam = new URLSearchParams(window.location.search).get('src') || 'catalog';
   const [loading, setLoading] = useState(true);
   const [store, setStore] = useState<{ storeName: string; phone: string; address: string; catalogIntro: string } | null>(null);
   const [products, setProducts] = useState<PublicProduct[]>([]);
@@ -60,6 +62,7 @@ export function PublicCatalogView({ storeKey }: { storeKey: string }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         storeKey,
+        source: sourceParam,
         buyerName: buyerName.trim(),
         buyerPhone: buyerPhone.trim(),
         address: address.trim(),
@@ -116,6 +119,13 @@ export function PublicCatalogView({ storeKey }: { storeKey: string }) {
                 return (
                   <div key={p.id} className="dp-card p-4 flex flex-col justify-between gap-3">
                     <div>
+                      {p.photoDataUrl && (
+                        <img
+                          src={p.photoDataUrl}
+                          alt={p.name}
+                          className="w-full h-36 object-cover rounded-xl mb-2.5 border border-[var(--line)]"
+                        />
+                      )}
                       <div className="text-[11px] text-[var(--ink-muted)]">{p.category}</div>
                       <div className="font-bold text-sm mt-0.5">{p.name}</div>
                       <div className="text-xs text-[var(--ink-muted)] mt-1">В наличии: {p.stock} {p.unit}</div>

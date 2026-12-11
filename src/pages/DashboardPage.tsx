@@ -9,6 +9,7 @@ import {
   Calculator,
   CheckCircle2,
   CreditCard,
+  Edit3,
   PackageCheck,
   Plus,
   Printer,
@@ -48,6 +49,7 @@ export function DashboardPage() {
     currentStaff,
     updateSettings,
     setPage,
+    setPosPrefill,
     setQuickModal,
     setPrintPayload,
     notify,
@@ -607,12 +609,17 @@ export function DashboardPage() {
                     <div className="text-right tabular-nums">
                       <div
                         className={`font-bold ${
-                          tx.type === 'expense' || tx.type === 'payment_out' || tx.type === 'purchase'
+                          tx.type === 'expense' ||
+                          tx.type === 'payment_out' ||
+                          tx.type === 'purchase' ||
+                          tx.type === 'return_customer'
                             ? 'text-[var(--danger-ink)]'
                             : 'text-[var(--success-ink)]'
                         }`}
                       >
-                        {tx.type === 'expense' || tx.type === 'payment_out' ? '−' : '+'}
+                        {tx.type === 'expense' || tx.type === 'payment_out' || tx.type === 'return_customer'
+                          ? '−'
+                          : '+'}
                         {formatMoney(tx.total, tx.currency)}
                       </div>
                       {tx.debtDelta > 0 && tx.type === 'sale' && (
@@ -621,7 +628,23 @@ export function DashboardPage() {
                         </div>
                       )}
                     </div>
-                    {(tx.type === 'sale' || tx.type === 'payment_in' || tx.type === 'purchase') && (
+                    {tx.type === 'sale' && !tx.voided && (
+                      <button
+                        onClick={() => {
+                          setPosPrefill({ editTxId: tx.id });
+                          setPage('pos');
+                        }}
+                        className="p-2 rounded-lg hover:bg-[var(--green-soft)] text-[var(--green)] cursor-pointer"
+                        title="Исправить продажу"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                    )}
+                    {(tx.type === 'sale' ||
+                      tx.type === 'payment_in' ||
+                      tx.type === 'purchase' ||
+                      tx.type === 'return_customer' ||
+                      tx.type === 'return_supplier') && (
                       <button
                         onClick={() => setPrintPayload({ kind: 'transaction', tx })}
                         className="p-2 rounded-lg hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] cursor-pointer"

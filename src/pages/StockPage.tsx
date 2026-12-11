@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
+  Camera,
   ClipboardCheck,
   Download,
   Edit3,
@@ -15,6 +16,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { compressImageFile } from '../utils/image';
 import { useApp } from '../context/AppContext';
 import { completeStocktakeAtomic, saveEntity } from '../db/database';
 import type { Currency, Product, StocktakeSession, UnitType } from '../types/domain';
@@ -327,16 +329,27 @@ export function StockPage() {
                   return (
                     <tr key={p.id} className="hover:bg-[var(--surface-hover)]/60 transition-colors">
                       <td className="py-3 px-4">
-                        <div className="font-semibold flex items-center gap-1.5">
-                          <span>{p.name}</span>
-                          {margin.belowCost && (
-                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--danger-bg)] text-[var(--danger-ink)]">
-                              Ниже себестоимости!
-                            </span>
+                        <div className="flex items-center gap-2.5">
+                          {p.photoDataUrl && (
+                            <img
+                              src={p.photoDataUrl}
+                              alt=""
+                              className="w-9 h-9 rounded-lg object-cover border border-[var(--line)] shrink-0"
+                            />
                           )}
-                        </div>
-                        <div className="text-xs text-[var(--ink-muted)]">
-                          {p.sku} {p.barcode ? `· ${p.barcode}` : ''} {p.weightKg > 0 ? `· ${p.weightKg} кг/${p.unit}` : ''}
+                          <div className="min-w-0">
+                            <div className="font-semibold flex items-center gap-1.5 flex-wrap">
+                              <span>{p.name}</span>
+                              {margin.belowCost && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--danger-bg)] text-[var(--danger-ink)]">
+                                  Ниже себестоимости!
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-[var(--ink-muted)]">
+                              {p.sku} {p.barcode ? `· ${p.barcode}` : ''} {p.weightKg > 0 ? `· ${p.weightKg} кг/${p.unit}` : ''}
+                            </div>
+                          </div>
                         </div>
                       </td>
                       <td className="py-3 px-3 text-xs text-[var(--ink-soft)]">{p.category}</td>
@@ -850,6 +863,49 @@ function ProductEditorModal({
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto">
+          <div className="flex items-center gap-3">
+            {form.photoDataUrl ? (
+              <img
+                src={form.photoDataUrl}
+                alt=""
+                className="w-16 h-16 rounded-xl object-cover border border-[var(--line)] shrink-0"
+              />
+            ) : (
+              <div className="w-16 h-16 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] flex items-center justify-center text-[var(--ink-muted)] shrink-0">
+                <Camera className="w-5 h-5" />
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="px-3 py-1.5 dp-btn-secondary text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5">
+                <Camera className="w-3.5 h-3.5 text-[var(--green)]" />
+                {form.photoDataUrl ? 'Сменить фото' : 'Загрузить фото'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const dataUrl = await compressImageFile(file, { maxDim: 480, quality: 0.78 });
+                    setForm((prev) => ({ ...prev, photoDataUrl: dataUrl }));
+                  }}
+                />
+              </label>
+              {form.photoDataUrl && (
+                <button
+                  type="button"
+                  onClick={() => setForm((prev) => ({ ...prev, photoDataUrl: undefined }))}
+                  className="text-xs text-[var(--danger-ink)] hover:underline cursor-pointer"
+                >
+                  Убрать
+                </button>
+              )}
+              <span className="text-[11px] text-[var(--ink-muted)] w-full">
+                Отображается в кассе и в онлайн-витрине для клиентов
+              </span>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <label className="block text-xs font-semibold mb-1">Название товара *</label>

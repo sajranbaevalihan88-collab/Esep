@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   ArrowRight,
+  Camera,
   Copy,
   Eye,
   EyeOff,
+  Link2,
   MessageCircle,
   Plus,
   ShoppingBag,
@@ -21,6 +23,15 @@ import {
   nowLocalIso,
   uid,
 } from '../utils/finance';
+import { compressImageFile } from '../utils/image';
+
+const UTM_CHANNELS = [
+  { id: 'instagram', label: 'Instagram' },
+  { id: 'whatsapp', label: 'WhatsApp' },
+  { id: 'telegram', label: 'Telegram' },
+  { id: '2gis', label: '2ГИС' },
+  { id: 'tiktok', label: 'TikTok' },
+] as const;
 
 export function CatalogOrdersPage() {
   const {
@@ -35,6 +46,7 @@ export function CatalogOrdersPage() {
 
   const [tab, setTab] = useState<'orders' | 'catalog'>('orders');
   const [qrUrl, setQrUrl] = useState('');
+  const [onlyNoPhoto, setOnlyNoPhoto] = useState(false);
   const [showNewOrder, setShowNewOrder] = useState(false);
   const [buyerName, setBuyerName] = useState('');
   const [buyerPhone, setBuyerPhone] = useState('');
@@ -43,7 +55,7 @@ export function CatalogOrdersPage() {
   const [pickQty, setPickQty] = useState('5');
 
   const catalogUrl = `${window.location.origin}/?catalog=1&store=${encodeURIComponent(
-    settings.syncConfig.storeKey || 'stroy-alatoo-main'
+    settings.syncConfig.storeKey || 'default-store'
   )}`;
 
   useEffect(() => {
@@ -52,16 +64,35 @@ export function CatalogOrdersPage() {
       .catch(() => setQrUrl(''));
   }, [catalogUrl]);
 
-  const activeProducts = products.filter((p) => !p.archived);
+  const activeProducts = useMemo(
+    () =>
+      products
+        .filter((p) => !p.archived)
+        .sort((a, b) => (a.catalogOrder || 0) - (b.catalogOrder || 0)),
+    [products]
+  );
   const visibleCount = activeProducts.filter((p) => p.showInCatalog).length;
+  const catalogList = useMemo(
+    () => (onlyNoPhoto ? activeProducts.filter((p) => !p.photoDataUrl) : activeProducts),
+    [activeProducts, onlyNoPhoto]
+  );
 
-  const copyLink = async () => {
+  const copyLink = async (url = catalogUrl, label?: string) => {
     try {
-      await navigator.clipboard.writeText(catalogUrl);
-      notify('Ссылка на витрину скопирована!');
+      await navigator.clipboard.writeText(url);
+      notify(label ? `Ссылка для ${label} скопирована!` : 'Ссылка на витрину скопирована!');
     } catch {
-      notify(catalogUrl, 'info');
+      notify(url, 'info');
     }
+  };
+
+  const setAllCatalogVisibility = async (show: boolean) => {
+    for (const p of activeProducts) {
+      if (p.showInCatalog !== show) {
+        await saveEntity('products', { ...p, showInCatalog: show });
+      }
+    }
+    notify(show ? 'Все товары открыты в витрине' : 'Все товары скрыты из витрины', 'info');
   };
 
   const createManualOrder = async (e: React.FormEvent) => {
@@ -153,6 +184,24 @@ export function CatalogOrdersPage() {
             />
             <span>Каталог открыт для приёма заказов</span>
           </label>
+
+          {/* Channel UTM Links */}
+          <div className="pt-2 border-t border-[var(--line)] flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="text-[var(--ink-muted)] font-semibold flex items-center gap-1 mr-1">
+              <Link2 className="w-3.5 h-3.5" /> Ссылки для каналов:
+            </span>
+            {UTM_CHANNELS.map((ch) => (
+              <button
+                key={ch.id}
+                type="button"
+                onClick={() => void copyLink(`${catalogUrl}&src=${ch.id}`, ch.label)}
+                className="px-2.5 py-1 rounded-lg bg-[var(--surface-soft)] border border-[var(--line)] hover:border-[var(--green)] font-semibold cursor-pointer flex items-center gap-1"
+                title={`Скопировать ссылку с меткой ${ch.label}`}
+              >
+                <Copy className="w-3 h-3 text-[var(--green)]" /> {ch.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {qrUrl && (
@@ -227,6 +276,11 @@ export function CatalogOrdersPage() {
                       >
                         {o.status === 'new' ? 'Новый заказ' : o.status === 'converted' ? 'Оформлен в продажу' : o.status}
                       </span>
+                      {o.source && o.source !== 'catalog' && (
+                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-[var(--green-soft)] text-[var(--green)]">
+                          {o.source}
+                        </span>
+                      )}
                     </div>
                     <h3 className="font-bold text-base mt-1">{o.buyerName}</h3>
                     <div className="text-xs text-[var(--ink-muted)]">
@@ -268,35 +322,110 @@ export function CatalogOrdersPage() {
             ))}
         </div>
       ) : (
-        <div className="dp-card divide-y divide-[var(--line)]">
-          {activeProducts.map((p) => (
-            <div key={p.id} className="p-3.5 flex items-center justify-between gap-3">
-              <div>
-                <div className="font-semibold text-sm">{p.name}</div>
-                <div className="text-xs text-[var(--ink-muted)]">
-                  {formatMoney(p.retailPrice)} / {p.unit} · Остаток: {p.stock}
-                </div>
-              </div>
+        <div className="space-y-3">
+          <div className="dp-card p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                onClick={() => void saveEntity('products', { ...p, showInCatalog: !p.showInCatalog })}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
-                  p.showInCatalog
-                    ? 'bg-[var(--green-soft)] text-[var(--green)] border border-[var(--green-border)]'
-                    : 'bg-[var(--surface-soft)] text-[var(--ink-muted)] border border-[var(--line)]'
-                }`}
+                type="button"
+                onClick={() => void setAllCatalogVisibility(true)}
+                className="px-3 py-1.5 dp-btn-secondary font-semibold flex items-center gap-1"
               >
-                {p.showInCatalog ? (
-                  <>
-                    <Eye className="w-3.5 h-3.5" /> Виден в каталоге
-                  </>
-                ) : (
-                  <>
-                    <EyeOff className="w-3.5 h-3.5" /> Скрыт
-                  </>
-                )}
+                <Eye className="w-3.5 h-3.5 text-[var(--green)]" /> Показать все
+              </button>
+              <button
+                type="button"
+                onClick={() => void setAllCatalogVisibility(false)}
+                className="px-3 py-1.5 dp-btn-secondary font-semibold flex items-center gap-1"
+              >
+                <EyeOff className="w-3.5 h-3.5 text-[var(--ink-muted)]" /> Скрыть все
               </button>
             </div>
-          ))}
+            <label className="flex items-center gap-1.5 font-medium cursor-pointer text-[var(--ink-soft)]">
+              <input
+                type="checkbox"
+                checked={onlyNoPhoto}
+                onChange={(e) => setOnlyNoPhoto(e.target.checked)}
+              />
+              <span>Только без фото ({activeProducts.filter((p) => !p.photoDataUrl).length})</span>
+            </label>
+          </div>
+
+          <div className="dp-card divide-y divide-[var(--line)]">
+            {catalogList.map((p) => (
+              <div key={p.id} className="p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <label
+                    className="w-11 h-11 rounded-xl border border-[var(--line)] bg-[var(--surface-soft)] flex items-center justify-center overflow-hidden shrink-0 cursor-pointer hover:border-[var(--green)]"
+                    title="Загрузить / сменить фото товара"
+                  >
+                    {p.photoDataUrl ? (
+                      <img src={p.photoDataUrl} alt="" className="w-full h-full object-cover" />
+                    ) : (
+                      <Camera className="w-4 h-4 text-[var(--ink-muted)]" />
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const photoDataUrl = await compressImageFile(file, { maxDim: 480, quality: 0.78 });
+                        await saveEntity('products', { ...p, photoDataUrl });
+                        notify(`Фото обновлено: ${p.name}`);
+                      }}
+                    />
+                  </label>
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm truncate">{p.name}</div>
+                    <div className="text-xs text-[var(--ink-muted)]">
+                      {formatMoney(p.retailPrice)} / {p.unit} · Остаток: {p.stock}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1 text-xs">
+                    <span className="text-[var(--ink-muted)]">№</span>
+                    <input
+                      type="number"
+                      className="w-14 dp-input py-1 px-1.5 text-xs text-center font-bold tabular-nums"
+                      defaultValue={p.catalogOrder || 1}
+                      onBlur={(e) => {
+                        const val = Number(e.target.value) || 0;
+                        if (val !== p.catalogOrder) {
+                          void saveEntity('products', { ...p, catalogOrder: val });
+                        }
+                      }}
+                      title="Порядок отображения в каталоге"
+                    />
+                  </div>
+                  <button
+                    onClick={() => void saveEntity('products', { ...p, showInCatalog: !p.showInCatalog })}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                      p.showInCatalog
+                        ? 'bg-[var(--green-soft)] text-[var(--green)] border border-[var(--green-border)]'
+                        : 'bg-[var(--surface-soft)] text-[var(--ink-muted)] border border-[var(--line)]'
+                    }`}
+                  >
+                    {p.showInCatalog ? (
+                      <>
+                        <Eye className="w-3.5 h-3.5" /> Виден
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff className="w-3.5 h-3.5" /> Скрыт
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            ))}
+            {catalogList.length === 0 && (
+              <div className="p-8 text-center text-xs text-[var(--ink-muted)]">
+                {onlyNoPhoto ? 'У всех товаров уже есть фото!' : 'Товаров пока нет'}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>
