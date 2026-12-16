@@ -92,11 +92,45 @@ async function run() {
   const fx = await fetch(`${BASE}/api/fx-rates`).then((r) => r.json());
   await assert(fx.ok && fx.USD > 50 && fx.RUB > 0.1, `FX endpoint returns valid rates (USD=${fx.USD}, RUB=${fx.RUB})`);
 
-  // 8. Static PWA bundle served
+  // 8. Static PWA bundle, manifest, PNG icons, SW headers, and static 404 handling
   const html = await fetch(`${BASE}/`).then((r) => r.text());
-  await assert(html.includes('Esep'), 'Root serves built PWA index.html');
+  await assert(html.includes('Esep') && html.includes('apple-touch-icon'), 'Root serves built PWA index.html with apple-touch-icon');
+
   const sw = await fetch(`${BASE}/sw.js`);
-  await assert(sw.status === 200, 'Offline Service Worker (/sw.js) is served with 200 OK');
+  const swText = await sw.text();
+  await assert(
+    sw.status === 200 &&
+      sw.headers.get('service-worker-allowed') === '/' &&
+      (sw.headers.get('cache-control') || '').includes('no-cache') &&
+      !swText.includes('xlsx-'),
+    'Offline Service Worker (/sw.js) returns 200, Service-Worker-Allowed: /, no-cache, and excludes lazy xlsx chunk'
+  );
+
+  const mfRes = await fetch(`${BASE}/manifest.webmanifest`);
+  const mf = await mfRes.json();
+  await assert(
+    mfRes.status === 200 &&
+      (mfRes.headers.get('content-type') || '').includes('manifest+json') &&
+      mf.id === '/' &&
+      mf.start_url === '/?source=pwa' &&
+      Array.isArray(mf.icons) &&
+      mf.icons.some((i) => i.src === '/icons/icon-192.png' && i.purpose === 'any') &&
+      mf.icons.some((i) => i.src === '/icons/icon-512-maskable.png' && i.purpose === 'maskable'),
+    'PWA manifest.webmanifest is valid with id, start_url, and separate any/maskable PNG icons'
+  );
+
+  for (const iconPath of ['/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon-180.png']) {
+    const iconRes = await fetch(`${BASE}${iconPath}`);
+    const buf = new Uint8Array(await iconRes.arrayBuffer());
+    const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+    await assert(
+      iconRes.status === 200 && (iconRes.headers.get('content-type') || '').includes('image/png') && isPng,
+      `PWA icon ${iconPath} returns valid 200 image/png (${buf.length} bytes)`
+    );
+  }
+
+  const missingAsset = await fetch(`${BASE}/icons/does-not-exist-404.png`);
+  await assert(missingAsset.status === 404, 'Missing static asset with extension returns 404 (not SPA index.html)');
 
   console.log('\nALL SYNC & PWA SERVER VERIFICATION CHECKS PASSED!');
 }

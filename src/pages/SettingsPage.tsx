@@ -6,13 +6,19 @@ import {
   Database,
   Download,
   FileSpreadsheet,
+  HelpCircle,
   History,
+  KeyRound,
   LogOut,
+  Moon,
   Plus,
   QrCode,
   RefreshCw,
   Shield,
+  Sliders,
+  Smartphone,
   Store,
+  Sun,
   Trash2,
   Upload,
   Users,
@@ -21,14 +27,49 @@ import { useApp } from '../context/AppContext';
 import { exportFullBackupJson, importFullBackupJson, saveEntity } from '../db/database';
 import { resetToBlankStore, ROLE_PRESETS } from '../db/seed';
 import { syncEngine } from '../sync/syncEngine';
-import type { StaffMember, UserRole } from '../types/domain';
-import { fillMessageTemplate, formatDateRu, nowLocalIso, uid } from '../utils/finance';
+import type { PaymentMethod, StaffMember, UserRole } from '../types/domain';
+import {
+  fillMessageTemplate,
+  formatDateRu,
+  nowLocalIso,
+  PAYMENT_METHOD_LABELS,
+  uid,
+} from '../utils/finance';
 import { exportFullExcelWorkbook } from '../utils/excel';
 import { compressImageFile } from '../utils/image';
+
+const FAQ_ITEMS = [
+  {
+    q: 'Как установить Esep на телефон?',
+    a: 'Откройте сайт в Google Chrome (Android) или Safari (iPhone) и нажмите «Установить». Если ссылка открылась внутри WhatsApp или Telegram — сначала откройте её в обычном браузере.',
+  },
+  {
+    q: 'Как перенести старые долги из бумажной тетради?',
+    a: 'Откройте «Клиенты и долги» и нажмите кнопку «Из тетради». Впишите имена и суммы в таблицу — всё сохранится одним нажатием без лишних движений по кассе.',
+  },
+  {
+    q: 'Как исправить ошибку в уже оформленной продаже?',
+    a: 'В разделе «Касса → Операции» или в карточке клиента нажмите значок карандаша на нужной продаже. Чек откроется в кассе — исправьте и сохраните, склад и долг пересчитаются сами.',
+  },
+  {
+    q: 'Как включить сметы, оптовые цены, валюты или онлайн-витрину?',
+    a: 'Перейдите в «Настройки → Модули и счета» и включите нужные тумблеры. Все функции сразу появятся в меню.',
+  },
+  {
+    q: 'Как добавить свой QR-код MBank / Optima на накладную?',
+    a: 'В разделе «Настройки → Оплата и накладные» загрузите картинку вашего банковского QR — она автоматически будет печататься на чеках и накладных.',
+  },
+  {
+    q: 'Что делать, если пропал интернет?',
+    a: 'Продолжайте работать как обычно: продажи, склад и долги сохраняются на устройстве. Как только появится связь, все записи автоматически загрузятся в облако.',
+  },
+];
 
 export function SettingsPage() {
   const {
     settings,
+    modules,
+    activeWallets,
     products,
     customers,
     suppliers,
@@ -41,10 +82,15 @@ export function SettingsPage() {
     syncState,
     triggerSync,
     updateSettings,
+    setQuickModal,
     notify,
+    pwa,
   } = useApp();
 
-  const [tab, setTab] = useState<'shop' | 'invoices' | 'staff' | 'backup' | 'audit'>('shop');
+  const canManage = currentStaff.permissions.canManageSettings;
+  const [tab, setTab] = useState<'shop' | 'modules' | 'invoices' | 'staff' | 'backup' | 'audit' | 'help'>(
+    canManage ? 'shop' : 'help'
+  );
 
   const [storeName, setStoreName] = useState(settings.storeName);
   const [phone, setPhone] = useState(settings.phone);
@@ -67,7 +113,9 @@ export function SettingsPage() {
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffPhone, setNewStaffPhone] = useState('');
   const [newStaffRole, setNewStaffRole] = useState<UserRole>('seller');
-  const [newStaffPin, setNewStaffPin] = useState('4444');
+  const [newStaffPin, setNewStaffPin] = useState('');
+  const [editingPinId, setEditingPinId] = useState<string | null>(null);
+  const [editingPinValue, setEditingPinValue] = useState('');
 
   useEffect(() => {
     setStoreName(settings.storeName);
@@ -125,6 +173,18 @@ export function SettingsPage() {
     } else {
       notify(res.error || 'Не удалось обновить курсы', 'warn');
     }
+  };
+
+  const toggleWallet = async (method: PaymentMethod) => {
+    const exists = activeWallets.includes(method);
+    if (exists && activeWallets.length <= 1) {
+      notify('Должен оставаться активным хотя бы один счёт', 'warn');
+      return;
+    }
+    const next = exists
+      ? activeWallets.filter((m) => m !== method)
+      : [...activeWallets, method];
+    await updateSettings({ activeWallets: next });
   };
 
   const saveInvoiceSettings = async (e: React.FormEvent) => {
@@ -208,35 +268,101 @@ export function SettingsPage() {
     });
     setNewStaffName('');
     setNewStaffPhone('');
+    setNewStaffPin('');
     notify(`Сотрудник ${rec.name} добавлен`);
   };
 
+  const availableTabs = canManage
+    ? ([
+        { id: 'shop', label: 'Магазин', icon: Store },
+        { id: 'modules', label: 'Модули и счета', icon: Sliders },
+        { id: 'invoices', label: 'Оплата и чеки', icon: FileSpreadsheet },
+        { id: 'staff', label: 'Сотрудники', icon: Users },
+        { id: 'backup', label: 'Облако и копии', icon: Database },
+        { id: 'audit', label: `Журнал (${auditLogs.length})`, icon: History },
+        { id: 'help', label: 'Помощь', icon: HelpCircle },
+      ] as const)
+    : ([{ id: 'help', label: 'Профиль и помощь', icon: HelpCircle }] as const);
+
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">Настройки</h1>
-        <p className="text-xs text-[var(--ink-muted)]">
-          Профиль магазина, курсы валют, реквизиты, сотрудники и резервные копии
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">Настройки</h1>
+          <p className="text-xs text-[var(--ink-muted)]">
+            {canManage
+              ? 'Профиль магазина, модули, счета, реквизиты, сотрудники и мобильное приложение'
+              : `Сотрудник: ${currentStaff.name} (${ROLE_PRESETS[currentStaff.role]?.labelRu})`}
+          </p>
+        </div>
+
+        {/* Language & Theme live cleanly in Settings */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              void updateSettings({ language: settings.language === 'ru' ? 'ky' : 'ru' })
+            }
+            className="px-3 py-1.5 rounded-xl border border-[var(--line)] bg-[var(--card)] hover:bg-[var(--surface-hover)] text-xs font-bold text-[var(--green)] cursor-pointer"
+          >
+            {settings.language === 'ru' ? 'Язык: Русский' : 'Тил: Кыргызча'}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              void updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })
+            }
+            className="px-3 py-1.5 rounded-xl border border-[var(--line)] bg-[var(--card)] hover:bg-[var(--surface-hover)] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            {settings.theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            <span>{settings.theme === 'dark' ? 'Светлая' : 'Тёмная'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile App Install Card (always visible here for phone/desktop clarity) */}
+      <div className="dp-card p-4 flex flex-wrap items-center justify-between gap-3 bg-[var(--green-wash)] border-[var(--green-border)]">
+        <div className="flex items-center gap-3 min-w-0">
+          <img src="/icons/icon-192.png" alt="Esep" className="w-10 h-10 rounded-xl shrink-0" />
+          <div className="min-w-0">
+            <div className="font-bold text-sm flex items-center gap-1.5">
+              <Smartphone className="w-4 h-4 text-[var(--green)] shrink-0" />
+              <span>Мобильное приложение Esep</span>
+            </div>
+            <div className="text-xs text-[var(--ink-soft)]">
+              {pwa.isStandalone
+                ? 'Установлено на это устройство и работает без интернета'
+                : 'Установите иконку на рабочий стол телефона для работы без интернета'}
+            </div>
+          </div>
+        </div>
+        {pwa.isStandalone ? (
+          <span className="px-3 py-1.5 rounded-xl bg-[var(--success-bg)] text-[var(--success-ink)] text-xs font-bold flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4" /> Установлено
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={async () => {
+              const res = await pwa.triggerInstall();
+              if (res === 'accepted') notify('Esep установлен на телефон!');
+            }}
+            className="px-4 py-2 dp-btn-primary text-xs flex items-center gap-1.5"
+          >
+            <Download className="w-4 h-4" /> Установить на телефон
+          </button>
+        )}
       </div>
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-2">
-        {(
-          [
-            { id: 'shop', label: 'Магазин и валюты', icon: Store },
-            { id: 'invoices', label: 'Оплата и накладные', icon: FileSpreadsheet },
-            { id: 'staff', label: 'Сотрудники', icon: Users },
-            { id: 'backup', label: 'Синхронизация и копии', icon: Database },
-            { id: 'audit', label: `Журнал (${auditLogs.length})`, icon: History },
-          ] as const
-        ).map((item) => {
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {availableTabs.map((item) => {
           const Icon = item.icon;
           return (
             <button
               key={item.id}
               onClick={() => setTab(item.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                 tab === item.id
                   ? 'bg-[var(--green)] text-white'
                   : 'bg-[var(--card)] border border-[var(--line)] text-[var(--ink-soft)]'
@@ -249,10 +375,10 @@ export function SettingsPage() {
         })}
       </div>
 
-      {/* TAB: SHOP & FX */}
-      {tab === 'shop' && (
+      {/* TAB: SHOP */}
+      {canManage && tab === 'shop' && (
         <form onSubmit={saveShopSettings} className="dp-card p-5 max-w-2xl space-y-4">
-          <h2 className="font-bold text-base">Данные магазина и курсы валют</h2>
+          <h2 className="font-bold text-base">Данные магазина</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold mb-1">Название магазина</label>
@@ -268,28 +394,30 @@ export function SettingsPage() {
             <input className="dp-input" value={address} onChange={(e) => setAddress(e.target.value)} />
           </div>
 
-          <div className="p-4 rounded-xl bg-[var(--green-wash)] border border-[var(--green-border)] space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-bold text-[var(--green)]">Курсы валют</div>
-              <button
-                type="button"
-                onClick={() => void refreshOnlineFx()}
-                className="px-3 py-1 rounded-lg bg-[var(--green)] text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-              >
-                <RefreshCw className="w-3 h-3" /> Обновить курс
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">1 USD ($) в сомах</label>
-                <input type="number" step="0.01" className="dp-input font-bold" value={usdRate} onChange={(e) => setUsdRate(e.target.value)} />
+          {modules.multiCurrency && (
+            <div className="p-4 rounded-xl bg-[var(--green-wash)] border border-[var(--green-border)] space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-bold text-[var(--green)]">Курсы валют</div>
+                <button
+                  type="button"
+                  onClick={() => void refreshOnlineFx()}
+                  className="px-3 py-1 rounded-lg bg-[var(--green)] text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" /> Обновить курс
+                </button>
               </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">1 RUB (₽) в сомах</label>
-                <input type="number" step="0.001" className="dp-input font-bold" value={rubRate} onChange={(e) => setRubRate(e.target.value)} />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold mb-1">1 USD ($) в сомах</label>
+                  <input type="number" step="0.01" className="dp-input font-bold" value={usdRate} onChange={(e) => setUsdRate(e.target.value)} />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">1 RUB (₽) в сомах</label>
+                  <input type="number" step="0.001" className="dp-input font-bold" value={rubRate} onChange={(e) => setRubRate(e.target.value)} />
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           <button type="submit" className="px-5 py-2.5 dp-btn-primary text-sm flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4" /> Сохранить
@@ -297,8 +425,134 @@ export function SettingsPage() {
         </form>
       )}
 
+      {/* TAB: MODULES & ACTIVE WALLETS */}
+      {canManage && tab === 'modules' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="dp-card p-5 space-y-4">
+            <div>
+              <h2 className="font-bold text-base">Дополнительные модули</h2>
+              <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+                Включайте только то, чем реально пользуетесь — лишнее не будет мешать в меню и на кассе.
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] cursor-pointer">
+                <div>
+                  <div className="text-sm font-bold">Стройбаза и Опт</div>
+                  <div className="text-xs text-[var(--ink-muted)] mt-0.5">
+                    Сметы и КП, оптовые цены, калькулятор м², хранение / отгрузка частями, объекты/прорабы и вес груза
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  className="mt-1 w-4 h-4 accent-[var(--green)]"
+                  checked={modules.wholesaleStroy}
+                  onChange={(e) =>
+                    void updateSettings({
+                      modules: { ...modules, wholesaleStroy: e.target.checked },
+                    })
+                  }
+                />
+              </label>
+
+              <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] cursor-pointer">
+                <div>
+                  <div className="text-sm font-bold">Валюты USD и RUB</div>
+                  <div className="text-xs text-[var(--ink-muted)] mt-0.5">
+                    Закупки у поставщиков и долги в долларах и рублях, автопересчёт маржи и касса USD
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  className="mt-1 w-4 h-4 accent-[var(--green)]"
+                  checked={modules.multiCurrency}
+                  onChange={(e) =>
+                    void updateSettings({
+                      modules: { ...modules, multiCurrency: e.target.checked },
+                    })
+                  }
+                />
+              </label>
+
+              <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] cursor-pointer">
+                <div>
+                  <div className="text-sm font-bold">Онлайн-витрина и заказы</div>
+                  <div className="text-xs text-[var(--ink-muted)] mt-0.5">
+                    Публичный каталог товаров по ссылке с QR-кодом и приём заявок от клиентов
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  className="mt-1 w-4 h-4 accent-[var(--green)]"
+                  checked={modules.catalog}
+                  onChange={(e) => void updateSettings({ catalogEnabled: e.target.checked })}
+                />
+              </label>
+
+              <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] cursor-pointer">
+                <div>
+                  <div className="text-sm font-bold">Сразу открывать печать после продажи</div>
+                  <div className="text-xs text-[var(--ink-muted)] mt-0.5">
+                    Удобно для опта и стройбаз. Если выключить — продажа оформляется без задержки с кнопкой «Чек» в уведомлении
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  className="mt-1 w-4 h-4 accent-[var(--green)]"
+                  checked={modules.autoPrintAfterSale}
+                  onChange={(e) =>
+                    void updateSettings({
+                      invoiceSettings: {
+                        ...settings.invoiceSettings,
+                        autoPrintAfterSale: e.target.checked,
+                      },
+                    })
+                  }
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="dp-card p-5 space-y-4">
+            <div>
+              <h2 className="font-bold text-base">Активные счета и кассы</h2>
+              <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+                Выберите способы оплаты, которыми вы пользуетесь. Остальные не будут загромождать экран.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[])
+                .filter((m) => modules.multiCurrency || m !== 'usd_cash')
+                .map((m) => {
+                  const active = activeWallets.includes(m);
+                  return (
+                    <label
+                      key={m}
+                      className={`flex items-center justify-between p-3.5 rounded-xl border cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[var(--green-soft)] border-[var(--green-border)]'
+                          : 'bg-[var(--surface-soft)] border-[var(--line)]'
+                      }`}
+                    >
+                      <span className="text-sm font-semibold">{PAYMENT_METHOD_LABELS[m].ru}</span>
+                      <input
+                        type="checkbox"
+                        className="w-4 h-4 accent-[var(--green)]"
+                        checked={active}
+                        onChange={() => void toggleWallet(m)}
+                      />
+                    </label>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* TAB: INVOICES & PAYMENT DETAILS */}
-      {tab === 'invoices' && (
+      {canManage && tab === 'invoices' && (
         <form onSubmit={saveInvoiceSettings} className="dp-card p-5 max-w-2xl space-y-5">
           <h2 className="font-bold text-base">Реквизиты оплаты, QR и накладные</h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -316,7 +570,6 @@ export function SettingsPage() {
             </div>
           </div>
 
-          {/* Real Bank QR Sticker Upload */}
           <div className="p-4 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] flex flex-wrap items-center gap-4">
             {qrDataUrl ? (
               <img
@@ -368,7 +621,6 @@ export function SettingsPage() {
             </div>
           </div>
 
-          {/* Invoice field visibility + signature */}
           <div className="p-4 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] space-y-3">
             <div className="text-xs font-bold">Отображение полей в печатной накладной</div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
@@ -416,7 +668,7 @@ export function SettingsPage() {
                 клиент: 'Нурлан',
                 магазин: storeName || settings.storeName,
                 долг: '12 500 сом',
-                mbank: mbank || phone || '+996 555 000 000',
+                mbank: mbank || phone || '',
               })}
             </div>
           </div>
@@ -434,33 +686,80 @@ export function SettingsPage() {
         </form>
       )}
 
-      {/* TAB: STAFF & ROLES */}
-      {tab === 'staff' && (
+      {/* TAB: STAFF & ROLES (PINs never shown in plaintext) */}
+      {canManage && tab === 'staff' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="dp-card p-5 space-y-3">
             <h2 className="font-bold text-base flex items-center gap-2">
-              <Shield className="w-4 h-4 text-[var(--green)]" /> Сотрудники и доступ
+              <Shield className="w-4 h-4 text-[var(--green)]" /> Сотрудники и права доступа
             </h2>
             <div className="divide-y divide-[var(--line)]">
               {staff.map((s) => (
-                <div key={s.id} className="py-3 flex items-center justify-between gap-2 text-xs">
-                  <div>
-                    <div className="font-bold text-sm">{s.name}</div>
-                    <div className="text-[var(--ink-muted)]">
-                      {ROLE_PRESETS[s.role]?.labelRu} · PIN: <code className="font-mono font-bold">{s.pin}</code>
+                <div key={s.id} className="py-3 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-sm">{s.name}</div>
+                      <div className="text-[var(--ink-muted)]">
+                        {ROLE_PRESETS[s.role]?.labelRu} · PIN: <span className="font-mono tracking-widest">••••</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPinId(editingPinId === s.id ? null : s.id);
+                          setEditingPinValue('');
+                        }}
+                        className="px-2.5 py-1 dp-btn-secondary text-[11px] flex items-center gap-1"
+                      >
+                        <KeyRound className="w-3 h-3" /> PIN
+                      </button>
+                      {s.role !== 'owner' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void saveEntity('staff', {
+                              ...s,
+                              permissions: {
+                                ...s.permissions,
+                                canViewCostProfit: !s.permissions.canViewCostProfit,
+                              },
+                            })
+                          }
+                          className="px-2.5 py-1 dp-btn-secondary text-[11px]"
+                        >
+                          {s.permissions.canViewCostProfit ? 'Скрыть прибыль' : 'Открыть прибыль'}
+                        </button>
+                      )}
                     </div>
                   </div>
-                  <button
-                    onClick={() =>
-                      void saveEntity('staff', {
-                        ...s,
-                        permissions: { ...s.permissions, canViewCostProfit: !s.permissions.canViewCostProfit },
-                      })
-                    }
-                    className="px-2.5 py-1 dp-btn-secondary text-[11px]"
-                  >
-                    {s.permissions.canViewCostProfit ? 'Скрыть прибыль' : 'Открыть прибыль'}
-                  </button>
+                  {editingPinId === s.id && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={8}
+                        className="dp-input py-1.5 text-xs flex-1"
+                        placeholder="Новый PIN (4–8 цифр)"
+                        value={editingPinValue}
+                        onChange={(e) => setEditingPinValue(e.target.value)}
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!editingPinValue.trim()) return;
+                          await saveEntity('staff', { ...s, pin: editingPinValue.trim() });
+                          setEditingPinId(null);
+                          setEditingPinValue('');
+                          notify(`PIN-код для ${s.name} обновлён`);
+                        }}
+                        className="px-3 py-1.5 dp-btn-primary text-xs"
+                      >
+                        Сохранить
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -482,8 +781,17 @@ export function SettingsPage() {
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold mb-1">PIN-код</label>
-                <input className="dp-input font-mono font-bold" value={newStaffPin} onChange={(e) => setNewStaffPin(e.target.value)} />
+                <label className="block text-xs font-semibold mb-1">PIN-код *</label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={8}
+                  className="dp-input font-mono font-bold"
+                  placeholder="4444"
+                  value={newStaffPin}
+                  onChange={(e) => setNewStaffPin(e.target.value)}
+                  required
+                />
               </div>
             </div>
             <div>
@@ -498,7 +806,7 @@ export function SettingsPage() {
       )}
 
       {/* TAB: SYNC & BACKUPS */}
-      {tab === 'backup' && (
+      {canManage && tab === 'backup' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="dp-card p-5 space-y-4">
             <div className="flex items-center justify-between">
@@ -588,7 +896,7 @@ export function SettingsPage() {
 
               <button
                 onClick={() =>
-                  exportFullExcelWorkbook({ settings, products, customers, suppliers, transactions })
+                  void exportFullExcelWorkbook({ settings, products, customers, suppliers, transactions })
                 }
                 className="p-3.5 rounded-xl border border-[var(--line)] hover:bg-[var(--surface-hover)] text-left flex items-center gap-3 cursor-pointer sm:col-span-2"
               >
@@ -619,7 +927,7 @@ export function SettingsPage() {
       )}
 
       {/* TAB: AUDIT LOG */}
-      {tab === 'audit' && (
+      {canManage && tab === 'audit' && (
         <div className="dp-card overflow-hidden">
           <div className="p-4 border-b border-[var(--line)] bg-[var(--surface-soft)]">
             <div className="font-bold text-sm">Журнал действий</div>
@@ -640,6 +948,52 @@ export function SettingsPage() {
             ))}
             {auditLogs.length === 0 && (
               <div className="p-8 text-center text-xs text-[var(--ink-muted)]">Записей пока нет</div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: HELP & PROFILE */}
+      {tab === 'help' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="dp-card p-5 space-y-3">
+            <h2 className="font-bold text-base">Частые вопросы</h2>
+            <div className="space-y-2.5 text-xs">
+              {FAQ_ITEMS.map((item) => (
+                <div key={item.q} className="p-3.5 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] space-y-1">
+                  <div className="font-bold text-[var(--ink)]">{item.q}</div>
+                  <p className="text-[var(--ink-soft)] leading-relaxed">{item.a}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="dp-card p-5 space-y-4 h-fit">
+            <h2 className="font-bold text-base">Текущая смена и аккаунт</h2>
+            {staff.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setQuickModal({ kind: 'staff_switch' })}
+                className="w-full py-2.5 px-4 dp-btn-secondary text-xs font-bold flex items-center justify-center gap-2"
+              >
+                <Users className="w-4 h-4 text-[var(--green)]" />
+                Сменить сотрудника ({currentStaff.name})
+              </button>
+            )}
+            {authSession && (
+              <div className="p-3.5 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] flex items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <div className="font-bold truncate">{authSession.displayName}</div>
+                  <div className="text-[11px] text-[var(--ink-muted)] truncate">{authSession.email}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void logoutAccount()}
+                  className="px-3 py-1.5 rounded-lg border border-[var(--danger-ink)]/40 text-[var(--danger-ink)] text-xs font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" /> Выйти
+                </button>
+              </div>
             )}
           </div>
         </div>

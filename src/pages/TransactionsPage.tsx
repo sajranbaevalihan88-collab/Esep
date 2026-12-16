@@ -4,6 +4,7 @@ import {
   Calendar,
   Download,
   Edit3,
+  Image as ImageIcon,
   Printer,
   Receipt,
   RotateCcw,
@@ -14,26 +15,28 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { bulkChangeTransactionDateAtomic, voidTransactionAtomic } from '../db/database';
-import type { Transaction, TransactionType } from '../types/domain';
+import type { DocumentItem, Transaction, TransactionType } from '../types/domain';
 import { dateKey, formatDateRu, formatMoney, todayIsoDate } from '../utils/finance';
 import { exportFullExcelWorkbook } from '../utils/excel';
 
 const TYPE_LABELS: Record<TransactionType, { label: string; cls: string }> = {
   sale: { label: 'Продажа', cls: 'bg-[var(--success-bg)] text-[var(--success-ink)]' },
-  purchase: { label: 'Приход товара', cls: 'bg-[var(--green-soft)] text-[var(--green)]' },
+  purchase: { label: 'Приход', cls: 'bg-[var(--green-soft)] text-[var(--green)]' },
   payment_in: { label: 'Оплата клиента', cls: 'bg-[var(--success-bg)] text-[var(--success-ink)]' },
-  payment_out: { label: 'Оплата поставщику', cls: 'bg-[var(--warn-bg)] text-[var(--warn-ink)]' },
+  payment_out: { label: 'Оплата пост.', cls: 'bg-[var(--warn-bg)] text-[var(--warn-ink)]' },
   expense: { label: 'Расход', cls: 'bg-[var(--danger-bg)] text-[var(--danger-ink)]' },
   adjustment: { label: 'Корректировка', cls: 'bg-[var(--surface-soft)] text-[var(--ink-soft)]' },
   return_customer: { label: 'Возврат клиента', cls: 'bg-[var(--danger-bg)] text-[var(--danger-ink)]' },
-  return_supplier: { label: 'Возврат поставщику', cls: 'bg-[var(--warn-bg)] text-[var(--warn-ink)]' },
-  transfer: { label: 'Перевод счетов', cls: 'bg-[var(--surface-soft)] text-[var(--ink-soft)]' },
+  return_supplier: { label: 'Возврат пост.', cls: 'bg-[var(--warn-bg)] text-[var(--warn-ink)]' },
+  transfer: { label: 'Перевод', cls: 'bg-[var(--surface-soft)] text-[var(--ink-soft)]' },
   cash_withdrawal: { label: 'Инкассация', cls: 'bg-[var(--warn-bg)] text-[var(--warn-ink)]' },
 };
 
-export function TransactionsPage() {
+export function TransactionsPage({ embedded = false }: { embedded?: boolean }) {
   const {
     transactions,
+    documents,
+    cashDayCloses,
     products,
     customers,
     suppliers,
@@ -51,18 +54,32 @@ export function TransactionsPage() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [showVoided, setShowVoided] = useState(true);
+  const [onlyWithPhoto, setOnlyWithPhoto] = useState(false);
   const [voidTarget, setVoidTarget] = useState<Transaction | null>(null);
   const [voidReason, setVoidReason] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkDate, setBulkDate] = useState(() => todayIsoDate());
   const [bulkVoidOpen, setBulkVoidOpen] = useState(false);
   const [bulkVoidReason, setBulkVoidReason] = useState('');
+  const [previewDoc, setPreviewDoc] = useState<DocumentItem | null>(null);
+
+  const docById = useMemo(() => {
+    const map = new Map<string, DocumentItem>();
+    for (const d of documents) map.set(d.id, d);
+    return map;
+  }, [documents]);
+
+  const closedDateSet = useMemo(
+    () => new Set(cashDayCloses.filter((c) => c.closed).map((c) => c.date)),
+    [cashDayCloses]
+  );
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return transactions
       .filter((t) => {
         if (!showVoided && t.voided) return false;
+        if (onlyWithPhoto && !t.documentId) return false;
         if (typeFilter !== 'all' && t.type !== typeFilter) return false;
         if (dateFrom && dateKey(t.date) < dateFrom) return false;
         if (dateTo && dateKey(t.date) > dateTo) return false;
@@ -77,7 +94,7 @@ export function TransactionsPage() {
         );
       })
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [transactions, showVoided, typeFilter, dateFrom, dateTo, search]);
+  }, [transactions, showVoided, onlyWithPhoto, typeFilter, dateFrom, dateTo, search]);
 
   const handleVoidConfirm = async () => {
     if (!voidTarget) return;
@@ -99,15 +116,28 @@ export function TransactionsPage() {
     filtered.length > 0 && filtered.every((tx) => selectedIds.includes(tx.id));
 
   const toggleSelectAll = () => {
-    if (allFilteredSelected) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(filtered.map((t) => t.id));
-    }
+    if (allFilteredSelected) setSelectedIds([]);
+    else setSelectedIds(filtered.map((t) => t.id));
   };
 
   const handleBulkDateChange = async () => {
     if (!selectedIds.length || !bulkDate) return;
+    if (currentStaff.role !== 'owner') {
+      notify('Смена даты операций доступна только владельцу', 'error');
+      return;
+    }
+    if (closedDateSet.has(bulkDate)) {
+      notify(`Смена за ${formatDateRu(bulkDate)} уже закрыта Z-отчётом — перенести туда нельзя`, 'error');
+      return;
+    }
+    const touchesClosed = selectedIds.some((id) => {
+      const tx = transactions.find((t) => t.id === id);
+      return tx && closedDateSet.has(dateKey(tx.date));
+    });
+    if (touchesClosed) {
+      notify('Нельзя менять дату у операций внутри уже закрытой смены (Z-отчёта)', 'error');
+      return;
+    }
     const count = await bulkChangeTransactionDateAtomic(selectedIds, bulkDate, currentStaff);
     notify(`Дата изменена у ${count} операций → ${formatDateRu(bulkDate)}`);
     setSelectedIds([]);
@@ -133,34 +163,49 @@ export function TransactionsPage() {
     setSelectedIds([]);
   };
 
+  const openPhotoForTx = (tx: Transaction) => {
+    if (!tx.documentId) return;
+    const doc = docById.get(tx.documentId);
+    if (doc) setPreviewDoc(doc);
+    else notify('Фото документа не найдено на этом устройстве', 'warn');
+  };
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">Все записи и журнал операций</h1>
-          <p className="text-xs text-[var(--ink-muted)]">
-            Записи никогда не удаляются бесследно — отмена фиксируется в аудите и автоматически возвращает товар на склад
-          </p>
-        </div>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        {!embedded ? (
+          <div>
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">Журнал операций</h1>
+            <p className="text-xs text-[var(--ink-muted)]">
+              Все продажи, приходы, оплаты, возвраты и прикреплённые фото
+            </p>
+          </div>
+        ) : (
+          <div className="text-xs text-[var(--ink-muted)]">
+            Показано операций: <strong>{filtered.length}</strong>
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
-          <button onClick={() => setPage('pos')} className="px-3.5 py-2 dp-btn-primary text-xs flex items-center gap-1.5">
-            <ShoppingCart className="w-4 h-4" /> Продажа
+          <button onClick={() => setPage('pos')} className="px-3 py-2 dp-btn-primary text-xs flex items-center gap-1.5">
+            <ShoppingCart className="w-3.5 h-3.5" /> Продажа
           </button>
-          <button onClick={() => setQuickModal({ kind: 'purchase' })} className="px-3 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5">
-            <Truck className="w-4 h-4 text-[var(--green)]" /> Приход
-          </button>
+          {currentStaff.role !== 'seller' && (
+            <button onClick={() => setQuickModal({ kind: 'purchase' })} className="px-3 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5">
+              <Truck className="w-3.5 h-3.5 text-[var(--green)]" /> Приход
+            </button>
+          )}
           <button onClick={() => setQuickModal({ kind: 'expense' })} className="px-3 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5">
-            <Receipt className="w-4 h-4 text-[var(--danger-ink)]" /> Расход
+            <Receipt className="w-3.5 h-3.5 text-[var(--danger-ink)]" /> Расход
           </button>
           <button
             onClick={() => setQuickModal({ kind: 'return_items', mode: 'customer' })}
             className="px-3 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
           >
-            <RotateCcw className="w-4 h-4 text-[var(--danger-ink)]" /> Возврат
+            <RotateCcw className="w-3.5 h-3.5 text-[var(--danger-ink)]" /> Возврат
           </button>
           <button
             onClick={() =>
-              exportFullExcelWorkbook({
+              void exportFullExcelWorkbook({
                 settings,
                 products,
                 customers,
@@ -170,23 +215,23 @@ export function TransactionsPage() {
             }
             className="px-3 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
           >
-            <Download className="w-4 h-4" /> Excel
+            <Download className="w-3.5 h-3.5" /> Excel
           </button>
         </div>
       </div>
 
       {/* Filters */}
-      <div className="dp-card p-4 flex flex-wrap items-center gap-2.5">
-        <div className="relative flex-1 min-w-[200px]">
+      <div className="dp-card p-3.5 flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[180px]">
           <Search className="w-4 h-4 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             className="dp-input pl-9"
-            placeholder="Номер, клиент, поставщик, комментарий..."
+            placeholder="Номер, клиент, комментарий..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <select className="dp-input w-auto" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+        <select className="dp-input w-full sm:w-auto" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
           <option value="all">Все типы ({transactions.length})</option>
           <option value="sale">Продажи</option>
           <option value="purchase">Приход товара</option>
@@ -199,60 +244,142 @@ export function TransactionsPage() {
           <option value="transfer">Переводы счетов</option>
           <option value="cash_withdrawal">Инкассация</option>
         </select>
-        <input type="date" className="dp-input w-auto text-xs" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
-        <input type="date" className="dp-input w-auto text-xs" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
-        <label className="flex items-center gap-1.5 text-xs text-[var(--ink-soft)] cursor-pointer ml-auto">
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <input type="date" className="dp-input flex-1 sm:w-auto text-xs" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+          <input type="date" className="dp-input flex-1 sm:w-auto text-xs" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+        </div>
+        <label className="flex items-center gap-1.5 text-xs text-[var(--ink-soft)] cursor-pointer">
+          <input type="checkbox" checked={onlyWithPhoto} onChange={(e) => setOnlyWithPhoto(e.target.checked)} />
+          <span>С фото</span>
+        </label>
+        <label className="flex items-center gap-1.5 text-xs text-[var(--ink-soft)] cursor-pointer">
           <input type="checkbox" checked={showVoided} onChange={(e) => setShowVoided(e.target.checked)} />
-          <span>Показывать отменённые</span>
+          <span>Отменённые</span>
         </label>
       </div>
 
-      {/* Bulk Action Bar */}
+      {/* Bulk Action Bar (void for permitted roles, date change strictly for owner) */}
       {selectedIds.length > 0 && (
         <div className="p-3.5 rounded-2xl bg-[var(--green-soft)] border border-[var(--green-border)] flex flex-wrap items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2 font-bold text-[var(--green)]">
-            <span>Выбрано записей: {selectedIds.length}</span>
+            <span>Выбрано: {selectedIds.length}</span>
             <button
               type="button"
               onClick={() => setSelectedIds([])}
               className="p-1 rounded hover:bg-[var(--card)] text-[var(--ink-muted)] cursor-pointer"
-              title="Снять выделение"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 bg-[var(--card)] border border-[var(--line)] rounded-xl px-2 py-1">
-              <Calendar className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
-              <input
-                type="date"
-                className="bg-transparent text-xs outline-none"
-                value={bulkDate}
-                onChange={(e) => setBulkDate(e.target.value)}
-              />
-              <button
-                type="button"
-                onClick={() => void handleBulkDateChange()}
-                className="px-2.5 py-1 dp-btn-primary text-[11px]"
-              >
-                Сменить дату
-              </button>
-            </div>
+            {currentStaff.role === 'owner' && (
+              <div className="flex items-center gap-1.5 bg-[var(--card)] border border-[var(--line)] rounded-xl px-2 py-1">
+                <Calendar className="w-3.5 h-3.5 text-[var(--ink-muted)]" />
+                <input
+                  type="date"
+                  className="bg-transparent text-xs outline-none"
+                  value={bulkDate}
+                  onChange={(e) => setBulkDate(e.target.value)}
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleBulkDateChange()}
+                  className="px-2.5 py-1 dp-btn-primary text-[11px]"
+                >
+                  Сменить дату
+                </button>
+              </div>
+            )}
             {currentStaff.permissions.canVoid && (
               <button
                 type="button"
                 onClick={() => setBulkVoidOpen(true)}
-                className="px-3 py-1.5 rounded-xl bg-[var(--danger-bg)] text-[var(--danger-ink)] font-bold flex items-center gap-1 cursor-pointer hover:brightness-95"
+                className="px-3 py-1.5 rounded-xl bg-[var(--danger-bg)] text-[var(--danger-ink)] font-bold flex items-center gap-1 cursor-pointer"
               >
-                <Ban className="w-3.5 h-3.5" /> Отменить выбранные
+                <Ban className="w-3.5 h-3.5" /> Отменить
               </button>
             )}
           </div>
         </div>
       )}
 
-      {/* Table */}
-      <div className="dp-card overflow-hidden">
+      {/* Mobile Cards */}
+      <div className="md:hidden dp-card divide-y divide-[var(--line)] overflow-hidden">
+        {filtered.map((tx) => {
+          const badge = TYPE_LABELS[tx.type] || { label: tx.type, cls: '' };
+          return (
+            <div key={tx.id} className={`p-3.5 space-y-2 ${tx.voided ? 'opacity-55' : ''}`}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className={`font-mono text-xs font-bold ${tx.voided ? 'line-through' : ''}`}>
+                      {tx.number}
+                    </span>
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${badge.cls}`}>
+                      {badge.label}
+                    </span>
+                  </div>
+                  <div className="font-semibold text-sm mt-1 truncate">
+                    {tx.customerName || tx.supplierName || tx.expenseCategory || '—'}
+                  </div>
+                  <div className="text-[11px] text-[var(--ink-muted)]">
+                    {formatDateRu(tx.date, true)} · {tx.staffName}
+                  </div>
+                </div>
+                <div className="text-right tabular-nums shrink-0">
+                  <div className="font-extrabold text-sm">{formatMoney(tx.total, tx.currency)}</div>
+                  {tx.debtDelta > 0 && (
+                    <div className="text-[11px] text-[var(--danger-ink)] font-bold">
+                      Долг +{formatMoney(tx.debtDelta, tx.currency)}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-1.5 pt-1">
+                {tx.documentId && (
+                  <button
+                    onClick={() => openPhotoForTx(tx)}
+                    className="px-2.5 py-1.5 rounded-lg bg-[var(--surface-soft)] text-[var(--green)] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" /> Фото
+                  </button>
+                )}
+                {!tx.voided && tx.type === 'sale' && (
+                  <button
+                    onClick={() => {
+                      setPosPrefill({ editTxId: tx.id });
+                      setPage('pos');
+                    }}
+                    className="p-2 rounded-lg bg-[var(--green-soft)] text-[var(--green)] cursor-pointer"
+                  >
+                    <Edit3 className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  onClick={() => setPrintPayload({ kind: 'transaction', tx })}
+                  className="p-2 rounded-lg bg-[var(--surface-soft)] text-[var(--ink-soft)] cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                </button>
+                {!tx.voided && currentStaff.permissions.canVoid && (
+                  <button
+                    onClick={() => setVoidTarget(tx)}
+                    className="p-2 rounded-lg bg-[var(--danger-bg)] text-[var(--danger-ink)] cursor-pointer"
+                  >
+                    <Ban className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+        {filtered.length === 0 && (
+          <div className="py-10 text-center text-xs text-[var(--ink-muted)]">Операций не найдено</div>
+        )}
+      </div>
+
+      {/* Desktop Table */}
+      <div className="hidden md:block dp-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm border-collapse">
             <thead>
@@ -285,11 +412,7 @@ export function TransactionsPage() {
                     }`}
                   >
                     <td className="py-3 pl-4 pr-2">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleSelect(tx.id)}
-                      />
+                      <input type="checkbox" checked={checked} onChange={() => toggleSelect(tx.id)} />
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap">
                       <div className={`font-mono text-xs font-bold ${tx.voided ? 'line-through' : ''}`}>{tx.number}</div>
@@ -329,6 +452,15 @@ export function TransactionsPage() {
                       )}
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
+                      {tx.documentId && (
+                        <button
+                          onClick={() => openPhotoForTx(tx)}
+                          className="p-1.5 rounded-lg hover:bg-[var(--green-soft)] text-[var(--green)] cursor-pointer"
+                          title="Посмотреть фото чека/накладной"
+                        >
+                          <ImageIcon className="w-4 h-4" />
+                        </button>
+                      )}
                       {!tx.voided && tx.type === 'sale' && (
                         <button
                           onClick={() => {
@@ -373,6 +505,31 @@ export function TransactionsPage() {
         </div>
       </div>
 
+      {/* Photo Preview Lightbox */}
+      {previewDoc && (
+        <div
+          className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/75"
+          onClick={() => setPreviewDoc(null)}
+        >
+          <div className="w-full max-w-2xl dp-card overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div className="px-4 py-3 border-b border-[var(--line)] flex items-center justify-between bg-[var(--surface-soft)]">
+              <div className="min-w-0">
+                <div className="font-bold text-sm truncate">{previewDoc.title}</div>
+                <div className="text-[11px] text-[var(--ink-muted)]">
+                  {formatDateRu(previewDoc.date, true)} · {previewDoc.staffName}
+                </div>
+              </div>
+              <button onClick={() => setPreviewDoc(null)} className="p-1.5 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-3 bg-black/5 flex justify-center max-h-[75vh] overflow-auto">
+              <img src={previewDoc.imageDataUrl} alt={previewDoc.title} className="max-h-[70vh] object-contain rounded-lg" />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Bulk Void Modal */}
       {bulkVoidOpen && (
         <div className="fixed inset-0 z-[85] flex items-center justify-center p-4 bg-black/50">
@@ -408,7 +565,7 @@ export function TransactionsPage() {
         </div>
       )}
 
-      {/* Void Confirmation Modal */}
+      {/* Single Void Modal */}
       {voidTarget && (
         <div className="fixed inset-0 z-[85] flex items-center justify-center p-4 bg-black/50">
           <div className="w-full max-w-md dp-card p-5 space-y-4">

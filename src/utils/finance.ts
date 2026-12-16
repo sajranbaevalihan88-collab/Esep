@@ -287,12 +287,17 @@ export function computePeriodMetrics(
   let salesCount = 0;
   let purchasesTotalKgs = 0;
   let cashInKgs = 0;
+  let drawerCashInKgs = 0;
   let transferInKgs = 0;
   let cashOutSuppliersKgs = 0;
+  let drawerCashOutSuppliersKgs = 0;
   let transferOutSuppliersKgs = 0;
   let expensesKgs = 0;
   let cashExpensesKgs = 0;
+  let cashRefundsKgs = 0;
   let withdrawalsKgs = 0;
+  let cashWithdrawalsKgs = 0;
+  let cashTransferNetKgs = 0;
   let cogsKgs = 0;
   let customerNewDebtKgs = 0;
   let customerDebtPaidKgs = 0;
@@ -324,6 +329,7 @@ export function computePeriodMetrics(
               : p.amount * rate;
         if (p.method === 'cash' || p.method === 'usd_cash') cashInKgs += pKgs;
         else transferInKgs += pKgs;
+        if (p.method === 'cash') drawerCashInKgs += pKgs;
       }
     } else if (tx.type === 'payment_in') {
       customerDebtPaidKgs += tx.paidKgs;
@@ -336,6 +342,7 @@ export function computePeriodMetrics(
               : p.amount * rate;
         if (p.method === 'cash' || p.method === 'usd_cash') cashInKgs += pKgs;
         else transferInKgs += pKgs;
+        if (p.method === 'cash') drawerCashInKgs += pKgs;
       }
     } else if (tx.type === 'purchase') {
       purchasesTotalKgs += tx.totalKgs;
@@ -351,6 +358,7 @@ export function computePeriodMetrics(
               : p.amount * rate;
         if (p.method === 'cash' || p.method === 'usd_cash') cashOutSuppliersKgs += pKgs;
         else transferOutSuppliersKgs += pKgs;
+        if (p.method === 'cash') drawerCashOutSuppliersKgs += pKgs;
       }
     } else if (tx.type === 'payment_out') {
       supplierDebtPaidKgs += tx.paidKgs;
@@ -363,6 +371,7 @@ export function computePeriodMetrics(
               : p.amount * rate;
         if (p.method === 'cash' || p.method === 'usd_cash') cashOutSuppliersKgs += pKgs;
         else transferOutSuppliersKgs += pKgs;
+        if (p.method === 'cash') drawerCashOutSuppliersKgs += pKgs;
       }
     } else if (tx.type === 'expense') {
       expensesKgs += tx.totalKgs;
@@ -371,10 +380,29 @@ export function computePeriodMetrics(
       }
     } else if (tx.type === 'cash_withdrawal') {
       withdrawalsKgs += tx.totalKgs;
+      const m = tx.payments[0]?.method || 'cash';
+      if (m === 'cash') cashWithdrawalsKgs += tx.total;
+    } else if (tx.type === 'transfer') {
+      if (tx.transferTo === 'cash') cashTransferNetKgs += tx.total;
+      if (tx.transferFrom === 'cash') cashTransferNetKgs -= tx.total;
     } else if (tx.type === 'return_customer') {
       salesTotalKgs -= tx.totalKgs;
       cogsKgs -= tx.totalCostKgs || 0;
       if (tx.debtDelta < 0) customerDebtPaidKgs += Math.abs(tx.debtDelta * rate);
+      for (const p of tx.payments) {
+        if (p.method === 'cash') {
+          const pKgs = tx.currency === 'KGS' ? p.amount : p.amount * rate;
+          cashRefundsKgs += pKgs;
+        }
+      }
+    } else if (tx.type === 'return_supplier') {
+      if (tx.debtDelta < 0) supplierDebtPaidKgs += Math.abs(tx.debtDelta * rate);
+      for (const p of tx.payments) {
+        if (p.method === 'cash') {
+          const pKgs = tx.currency === 'KGS' ? p.amount : p.amount * rate;
+          drawerCashInKgs += pKgs;
+        }
+      }
     }
   }
 
@@ -389,13 +417,18 @@ export function computePeriodMetrics(
     salesCreditKgs: Math.round(salesCreditKgs),
     purchasesTotalKgs: Math.round(purchasesTotalKgs),
     cashInKgs: Math.round(cashInKgs),
+    drawerCashInKgs: Math.round(drawerCashInKgs),
     transferInKgs: Math.round(transferInKgs),
     totalReceivedKgs: Math.round(totalReceivedKgs),
     cashOutSuppliersKgs: Math.round(cashOutSuppliersKgs),
+    drawerCashOutSuppliersKgs: Math.round(drawerCashOutSuppliersKgs),
     transferOutSuppliersKgs: Math.round(transferOutSuppliersKgs),
     expensesKgs: Math.round(expensesKgs),
     cashExpensesKgs: Math.round(cashExpensesKgs),
+    cashRefundsKgs: Math.round(cashRefundsKgs),
     withdrawalsKgs: Math.round(withdrawalsKgs),
+    cashWithdrawalsKgs: Math.round(cashWithdrawalsKgs),
+    cashTransferNetKgs: Math.round(cashTransferNetKgs),
     cogsKgs: Math.round(cogsKgs),
     grossProfitKgs: Math.round(grossProfitKgs),
     netProfitKgs: Math.round(netProfitKgs),

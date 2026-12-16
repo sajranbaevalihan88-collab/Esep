@@ -32,7 +32,7 @@ export function OnboardingPage() {
   const { authSession, logoutAccount, triggerSync, notify } = useApp();
   const [storeName, setStoreName] = useState('');
   const [ownerName, setOwnerName] = useState(authSession?.displayName || '');
-  const [businessType, setBusinessType] = useState<StoreSettings['businessType']>('stroy');
+  const [businessType, setBusinessType] = useState<StoreSettings['businessType']>('shop');
   const [currency, setCurrency] = useState<Currency>('KGS');
   const [phone, setPhone] = useState('');
   const [saving, setSaving] = useState(false);
@@ -61,7 +61,7 @@ export function OnboardingPage() {
 
   return (
     <div
-      className="min-h-screen flex flex-col bg-[#f8fafc] text-[#0f172a]"
+      className="min-h-dvh flex flex-col bg-[#f8fafc] text-[#0f172a]"
       style={{
         backgroundImage: 'radial-gradient(#cbd5e1 1px, transparent 1px)',
         backgroundSize: '24px 24px',

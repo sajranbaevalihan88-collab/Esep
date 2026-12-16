@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Eye, EyeOff, Lock, Mail, User } from 'lucide-react';
+import { CheckCircle2, Download, Eye, EyeOff, Lock, Mail, Smartphone, User } from 'lucide-react';
 import {
   loginLocalAccount,
   registerLocalAccount,
@@ -13,12 +13,15 @@ import {
   firebaseResetPassword,
   isFirebaseConfigured,
 } from '../services/firebase';
+import { useApp } from '../context/AppContext';
+import { InAppBrowserBanner } from '../components/InstallAppModal';
 
 interface AuthPageProps {
   onAuthenticated: (session: AuthSession, options?: { isNewRegistration?: boolean }) => void;
 }
 
 export function AuthPage({ onAuthenticated }: AuthPageProps) {
+  const { pwa, notify } = useApp();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [lang, setLang] = useState<'ru' | 'ky'>('ru');
   const [email, setEmail] = useState('');
@@ -146,21 +149,36 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
 
   return (
     <div
-      className="min-h-screen flex flex-col bg-[#f8fafc] text-[#0f172a]"
+      className="min-h-dvh flex flex-col bg-[#f8fafc] text-[#0f172a]"
       style={{
         backgroundImage:
           'radial-gradient(#cbd5e1 1px, transparent 1px)',
         backgroundSize: '24px 24px',
       }}
     >
+      <InAppBrowserBanner pwa={pwa} />
       {/* Minimal Top Bar */}
-      <header className="w-full max-w-6xl mx-auto px-5 py-5 flex items-center justify-between">
+      <header className="w-full max-w-6xl mx-auto px-5 py-4 pt-[max(1rem,env(safe-area-inset-top))] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <img src="/icon.svg" alt="Esep" className="w-9 h-9 rounded-xl shadow-xs" />
+          <img src="/icons/icon-192.png" alt="Esep" className="w-9 h-9 rounded-xl shadow-xs" />
           <span className="text-xl font-extrabold tracking-tight text-[#0f172a]">Esep</span>
         </div>
 
-        <div className="inline-flex rounded-xl bg-white border border-[#e2e8f0] p-1 text-xs font-semibold shadow-2xs">
+        <div className="flex items-center gap-2">
+          {pwa.canShowInstall && (
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await pwa.triggerInstall();
+                if (res === 'accepted') notify('Esep установлен на телефон!');
+              }}
+              className="px-3 py-1.5 rounded-xl bg-[#eff6ff] border border-[#bfdbfe] text-[#1d4ed8] text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:brightness-95"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{isKy ? 'Орнотуу' : 'Установить'}</span>
+            </button>
+          )}
+          <div className="inline-flex rounded-xl bg-white border border-[#e2e8f0] p-1 text-xs font-semibold shadow-2xs">
           <button
             type="button"
             onClick={() => setLang('ru')}
@@ -179,6 +197,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
           >
             Кыргызча
           </button>
+          </div>
         </div>
       </header>
 
@@ -369,7 +388,37 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
             </div>
           </div>
 
-          <p className="text-center text-xs text-[#94a3b8] mt-5">
+          {pwa.canShowInstall && (
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await pwa.triggerInstall();
+                if (res === 'accepted') notify('Esep установлен на телефон!');
+              }}
+              className="mt-4 w-full p-3 rounded-xl bg-white border border-[#bfdbfe] hover:border-[#2563eb] flex items-center justify-between gap-3 text-left shadow-2xs cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#eff6ff] text-[#2563eb] flex items-center justify-center shrink-0">
+                  <Smartphone className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[#0f172a]">
+                    {isKy ? 'Телефонго орнотуу' : 'Установить Esep на телефон'}
+                  </div>
+                  <div className="text-[11px] text-[#64748b] truncate">
+                    {pwa.isIos
+                      ? 'Иконка на экран Домой · работает без интернета'
+                      : 'Быстрый запуск без браузера и без интернета'}
+                  </div>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-lg bg-[#2563eb] text-white text-[11px] font-bold shrink-0">
+                {isKy ? 'Жүктөө' : 'Скачать'}
+              </span>
+            </button>
+          )}
+
+          <p className="text-center text-xs text-[#94a3b8] mt-4">
             {isKy
               ? 'Маалыматтар түзмөктө сакталат жана интернет болгондо булутка синхрондолот.'
               : 'Данные сохраняются на устройстве и синхронизируются при подключении к сети.'}

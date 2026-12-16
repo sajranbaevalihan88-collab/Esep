@@ -7,11 +7,13 @@ import {
   Lock,
   Plus,
   RotateCcw,
+  Search,
   Trash2,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { createTransactionAtomic, nextDocNumber, saveEntity } from '../db/database';
+import { compressImageFile } from '../utils/image';
 import type {
   Currency,
   Customer,
@@ -39,6 +41,28 @@ import {
   uid,
 } from '../utils/finance';
 import { ROLE_PRESETS } from '../db/seed';
+
+const ALL_WALLET_ORDER: PaymentMethod[] = ['cash', 'mbank', 'optima', 'odengi', 'card', 'usd_cash'];
+
+function getSelectableWallets(
+  activeWallets: PaymentMethod[],
+  balances?: Record<PaymentMethod, number>,
+  includeNonZero = false,
+  allowUsd = true
+): PaymentMethod[] {
+  const set = new Set<PaymentMethod>(['cash']);
+  for (const w of activeWallets) {
+    if (w === 'usd_cash' && !allowUsd) continue;
+    set.add(w);
+  }
+  if (includeNonZero && balances) {
+    for (const w of ALL_WALLET_ORDER) {
+      if (w === 'usd_cash' && !allowUsd) continue;
+      if (Math.abs(balances[w] || 0) > 0.005) set.add(w);
+    }
+  }
+  return ALL_WALLET_ORDER.filter((w) => set.has(w));
+}
 
 export function QuickModals() {
   const {
@@ -129,13 +153,18 @@ function ModalHeader({ title, subtitle, onClose }: { title: string; subtitle?: s
 }
 
 function PaymentInForm({ initialCustomerId, onClose }: { initialCustomerId?: string; onClose: () => void }) {
-  const { customers, transactions, settings, currentStaff, notify, setPrintPayload } = useApp();
+  const { customers, transactions, settings, activeWallets, modules, currentStaff, notify, setPrintPayload } = useApp();
   const [customerId, setCustomerId] = useState(initialCustomerId || customers[0]?.id || '');
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [reference, setReference] = useState('');
   const [dateTime, setDateTime] = useState(() => nowLocalIso().slice(0, 16));
   const [notes, setNotes] = useState('');
+
+  const walletOptions = useMemo(
+    () => getSelectableWallets(activeWallets, undefined, false, modules.multiCurrency),
+    [activeWallets, modules.multiCurrency]
+  );
 
   const selected = customers.find((c) => c.id === customerId);
   const ledger = selected ? computeCustomerLedger(selected, transactions, settings.fxRates) : null;
@@ -253,7 +282,7 @@ function PaymentInForm({ initialCustomerId, onClose }: { initialCustomerId?: str
           <div>
             <label className="block text-xs font-semibold mb-1.5">Куда поступили деньги</label>
             <select className="dp-input" value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-              {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => (
+              {walletOptions.map((m) => (
                 <option key={m} value={m}>
                   {PAYMENT_METHOD_LABELS[m].ru}
                 </option>
@@ -308,7 +337,7 @@ function PaymentInForm({ initialCustomerId, onClose }: { initialCustomerId?: str
 }
 
 function PaymentOutForm({ initialSupplierId, onClose }: { initialSupplierId?: string; onClose: () => void }) {
-  const { suppliers, transactions, settings, currentStaff, notify } = useApp();
+  const { suppliers, transactions, settings, activeWallets, modules, currentStaff, notify } = useApp();
   const [supplierId, setSupplierId] = useState(initialSupplierId || suppliers[0]?.id || '');
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('cash');
@@ -318,6 +347,14 @@ function PaymentOutForm({ initialSupplierId, onClose }: { initialSupplierId?: st
   const selected = suppliers.find((s) => s.id === supplierId);
   const ledger = selected ? computeSupplierLedger(selected, transactions, settings.fxRates) : null;
   const wallets = useMemo(() => computeWalletBalances(settings, transactions), [settings, transactions]);
+  const walletOptions = useMemo(
+    () => getSelectableWallets(activeWallets, wallets, true, modules.multiCurrency),
+    [activeWallets, wallets, modules.multiCurrency]
+  );
+  const altWallet = useMemo(
+    () => walletOptions.find((m) => m !== 'cash' && m !== 'usd_cash'),
+    [walletOptions]
+  );
 
   const numAmount = Number(amount) || 0;
   const rate = selected ? getFxRate(selected.currency, settings.fxRates) : 1;
@@ -418,7 +455,7 @@ function PaymentOutForm({ initialSupplierId, onClose }: { initialSupplierId?: st
           <div>
             <label className="block text-xs font-semibold mb-1.5">Счёт списания</label>
             <select className="dp-input" value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-              {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => (
+              {walletOptions.map((m) => (
                 <option key={m} value={m}>
                   {PAYMENT_METHOD_LABELS[m].ru} ({formatMoney(wallets[m], m === 'usd_cash' ? 'USD' : 'KGS')})
                 </option>
@@ -432,13 +469,15 @@ function PaymentOutForm({ initialSupplierId, onClose }: { initialSupplierId?: st
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <div>
               В наличной кассе сейчас {formatMoney(wallets.cash)}, а сумма оплаты {formatMoney(amountInWallet)}.
-              <button
-                type="button"
-                onClick={() => setMethod('mbank')}
-                className="underline font-bold ml-1 cursor-pointer"
-              >
-                Переключить на MBank?
-              </button>
+              {altWallet && (
+                <button
+                  type="button"
+                  onClick={() => setMethod(altWallet)}
+                  className="underline font-bold ml-1 cursor-pointer"
+                >
+                  Переключить на {PAYMENT_METHOD_LABELS[altWallet].short}?
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -463,7 +502,7 @@ function PaymentOutForm({ initialSupplierId, onClose }: { initialSupplierId?: st
 }
 
 function ExpenseForm({ documentId, onClose }: { documentId?: string; onClose: () => void }) {
-  const { settings, updateSettings, currentStaff, notify } = useApp();
+  const { settings, transactions, activeWallets, modules, updateSettings, currentStaff, notify } = useApp();
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState(settings.expenseCategories[0] || 'Аренда');
   const [customCategory, setCustomCategory] = useState('');
@@ -471,13 +510,26 @@ function ExpenseForm({ documentId, onClose }: { documentId?: string; onClose: ()
   const [dateTime, setDateTime] = useState(() => nowLocalIso().slice(0, 16));
   const [notes, setNotes] = useState('');
   const [photoDataUrl, setPhotoDataUrl] = useState<string>('');
+  const [compressing, setCompressing] = useState(false);
 
-  const handlePhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const wallets = useMemo(() => computeWalletBalances(settings, transactions), [settings, transactions]);
+  const walletOptions = useMemo(
+    () => getSelectableWallets(activeWallets, wallets, true, modules.multiCurrency),
+    [activeWallets, wallets, modules.multiCurrency]
+  );
+
+  const handlePhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => setPhotoDataUrl(String(reader.result || ''));
-    reader.readAsDataURL(file);
+    setCompressing(true);
+    try {
+      const compressed = await compressImageFile(file, { maxDim: 960, quality: 0.78 });
+      setPhotoDataUrl(compressed);
+    } catch {
+      notify('Не удалось обработать фото чека', 'error');
+    } finally {
+      setCompressing(false);
+    }
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -568,7 +620,7 @@ function ExpenseForm({ documentId, onClose }: { documentId?: string; onClose: ()
           <div>
             <label className="block text-xs font-semibold mb-1.5">Откуда оплатили</label>
             <select className="dp-input" value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-              {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => (
+              {walletOptions.map((m) => (
                 <option key={m} value={m}>{PAYMENT_METHOD_LABELS[m].ru}</option>
               ))}
             </select>
@@ -605,12 +657,27 @@ function ExpenseForm({ documentId, onClose }: { documentId?: string; onClose: ()
           </div>
         </div>
 
-        <div>
+        <div className="flex items-center gap-2">
           <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-dashed border-[var(--control-border)] hover:bg-[var(--surface-hover)] text-xs font-medium cursor-pointer">
             <Camera className="w-4 h-4 text-[var(--green)]" />
-            <span>{photoDataUrl ? 'Фото чека прикреплено (заменить)' : 'Прикрепить фото чека'}</span>
+            <span>
+              {compressing
+                ? 'Сжимаем фото...'
+                : photoDataUrl
+                  ? 'Фото чека прикреплено (заменить)'
+                  : 'Прикрепить фото чека'}
+            </span>
             <input type="file" accept="image/*" capture="environment" className="hidden" onChange={handlePhoto} />
           </label>
+          {photoDataUrl && (
+            <button
+              type="button"
+              onClick={() => setPhotoDataUrl('')}
+              className="text-xs text-[var(--danger-ink)] hover:underline cursor-pointer"
+            >
+              Удалить
+            </button>
+          )}
         </div>
       </div>
       <div className="px-5 py-3.5 border-t border-[var(--line)] flex justify-end gap-2 bg-[var(--surface-soft)]">
@@ -622,9 +689,13 @@ function ExpenseForm({ documentId, onClose }: { documentId?: string; onClose: ()
 }
 
 function TransferForm({ onClose }: { onClose: () => void }) {
-  const { settings, transactions, currentStaff, notify } = useApp();
+  const { settings, transactions, activeWallets, currentStaff, notify } = useApp();
   const wallets = useMemo(() => computeWalletBalances(settings, transactions), [settings, transactions]);
-  const [from, setFrom] = useState<PaymentMethod>('mbank');
+  const transferWallets = useMemo(() => {
+    const base = getSelectableWallets(activeWallets, wallets, true, false);
+    return base.length >= 2 ? base : (['cash', 'mbank'] as PaymentMethod[]);
+  }, [activeWallets, wallets]);
+  const [from, setFrom] = useState<PaymentMethod>(() => transferWallets.find((m) => m !== 'cash') || 'mbank');
   const [to, setTo] = useState<PaymentMethod>('cash');
   const [amount, setAmount] = useState('');
   const [notes, setNotes] = useState('');
@@ -676,7 +747,7 @@ function TransferForm({ onClose }: { onClose: () => void }) {
           <div>
             <label className="block text-xs font-semibold mb-1.5">Откуда</label>
             <select className="dp-input" value={from} onChange={(e) => setFrom(e.target.value as PaymentMethod)}>
-              {(['cash', 'mbank', 'optima', 'odengi', 'card'] as PaymentMethod[]).map((m) => (
+              {transferWallets.map((m) => (
                 <option key={m} value={m}>{PAYMENT_METHOD_LABELS[m].short} ({formatMoney(wallets[m])})</option>
               ))}
             </select>
@@ -684,7 +755,7 @@ function TransferForm({ onClose }: { onClose: () => void }) {
           <div>
             <label className="block text-xs font-semibold mb-1.5">Куда</label>
             <select className="dp-input" value={to} onChange={(e) => setTo(e.target.value as PaymentMethod)}>
-              {(['cash', 'mbank', 'optima', 'odengi', 'card'] as PaymentMethod[]).map((m) => (
+              {transferWallets.map((m) => (
                 <option key={m} value={m}>{PAYMENT_METHOD_LABELS[m].short} ({formatMoney(wallets[m])})</option>
               ))}
             </select>
@@ -708,29 +779,38 @@ function TransferForm({ onClose }: { onClose: () => void }) {
 }
 
 function WithdrawalForm({ onClose }: { onClose: () => void }) {
-  const { currentStaff, notify } = useApp();
+  const { settings, transactions, activeWallets, modules, currentStaff, notify } = useApp();
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('cash');
   const [notes, setNotes] = useState('');
+
+  const wallets = useMemo(() => computeWalletBalances(settings, transactions), [settings, transactions]);
+  const walletOptions = useMemo(
+    () => getSelectableWallets(activeWallets, wallets, true, modules.multiCurrency),
+    [activeWallets, wallets, modules.multiCurrency]
+  );
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const num = Number(amount);
     if (!num || num <= 0) return;
+    const isUsd = method === 'usd_cash';
+    const fxRate = isUsd ? getFxRate('USD', settings.fxRates) : 1;
+    const totalKgs = Math.round(num * fxRate);
     const tx: Transaction = {
       id: uid('tx'),
       number: await nextDocNumber('ИНК'),
       type: 'cash_withdrawal',
       date: nowLocalIso(),
-      currency: method === 'usd_cash' ? 'USD' : 'KGS',
-      fxRate: 1,
+      currency: isUsd ? 'USD' : 'KGS',
+      fxRate,
       items: [],
       subtotal: num,
       discount: 0,
       total: num,
-      totalKgs: num,
+      totalKgs,
       paidAmount: num,
-      paidKgs: num,
+      paidKgs: totalKgs,
       debtDelta: 0,
       payments: [{ method, amount: num }],
       totalCostKgs: 0,
@@ -743,7 +823,7 @@ function WithdrawalForm({ onClose }: { onClose: () => void }) {
       updatedAt: nowLocalIso(),
     };
     await createTransactionAtomic(tx, { actorRole: currentStaff.role });
-    notify(`Изъято из кассы: ${formatMoney(num, method === 'usd_cash' ? 'USD' : 'KGS')}`);
+    notify(`Изъято из кассы: ${formatMoney(num, isUsd ? 'USD' : 'KGS')}`);
     onClose();
   };
 
@@ -759,10 +839,11 @@ function WithdrawalForm({ onClose }: { onClose: () => void }) {
           <div>
             <label className="block text-xs font-semibold mb-1.5">Счёт</label>
             <select className="dp-input" value={method} onChange={(e) => setMethod(e.target.value as PaymentMethod)}>
-              <option value="cash">Наличные (Касса)</option>
-              <option value="mbank">MBank</option>
-              <option value="optima">Optima</option>
-              <option value="usd_cash">Касса USD</option>
+              {walletOptions.map((m) => (
+                <option key={m} value={m}>
+                  {PAYMENT_METHOD_LABELS[m].ru} ({formatMoney(wallets[m], m === 'usd_cash' ? 'USD' : 'KGS')})
+                </option>
+              ))}
             </select>
           </div>
         </div>
@@ -884,16 +965,42 @@ function PurchaseModal({
   prefillItems?: { productId: string; qty: number }[];
   onClose: () => void;
 }) {
-  const { suppliers, products, settings, currentStaff, notify } = useApp();
+  const { suppliers, products, transactions, settings, activeWallets, modules, currentStaff, notify } = useApp();
   const [supplierId, setSupplierId] = useState(initialSupplierId || suppliers[0]?.id || '');
   const selectedSup = suppliers.find((s) => s.id === supplierId);
-  const [currency, setCurrency] = useState<Currency>(selectedSup?.currency || 'KGS');
+  const [currency, setCurrency] = useState<Currency>(
+    modules.multiCurrency ? selectedSup?.currency || 'KGS' : 'KGS'
+  );
   const [paidNow, setPaidNow] = useState('0');
   const [payMethod, setPayMethod] = useState<PaymentMethod>('cash');
   const [updateCost, setUpdateCost] = useState(true);
   const [dateTime, setDateTime] = useState(() => nowLocalIso().slice(0, 16));
   const [notes, setNotes] = useState('');
-  const [pickProductId, setPickProductId] = useState(products[0]?.id || '');
+  const [productSearch, setProductSearch] = useState('');
+  const [pickProductId, setPickProductId] = useState(products.find((p) => !p.archived)?.id || '');
+
+  const wallets = useMemo(() => computeWalletBalances(settings, transactions), [settings, transactions]);
+  const walletOptions = useMemo(
+    () => getSelectableWallets(activeWallets, wallets, true, modules.multiCurrency),
+    [activeWallets, wallets, modules.multiCurrency]
+  );
+
+  const filteredProducts = useMemo(() => {
+    const q = productSearch.trim().toLowerCase();
+    const list = products.filter((p) => !p.archived);
+    if (!q) return list;
+    return list.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.sku.toLowerCase().includes(q) ||
+        (p.barcode || '').toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q)
+    );
+  }, [products, productSearch]);
+
+  const effectivePickId = filteredProducts.some((p) => p.id === pickProductId)
+    ? pickProductId
+    : filteredProducts[0]?.id || '';
 
   const [rows, setRows] = useState<
     { id: string; productId: string; name: string; unit: LineItem['unit']; qty: number; packMode: boolean; packQty: number; unitPrice: number; weightKg: number }[]
@@ -918,8 +1025,8 @@ function PurchaseModal({
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
   });
 
-  const addProductRow = () => {
-    const p = products.find((x) => x.id === pickProductId);
+  const addProductRow = (targetId?: string) => {
+    const p = products.find((x) => x.id === (targetId || effectivePickId));
     if (!p) return;
     setRows((prev) => [
       ...prev,
@@ -1005,9 +1112,17 @@ function PurchaseModal({
 
   return (
     <form onSubmit={submit} className="flex flex-col flex-1 overflow-hidden">
-      <ModalHeader title="Приход товара от поставщика" subtitle="Поддержка валют (KGS/USD/RUB) и пересчёта упаковок в штуки" onClose={onClose} />
+      <ModalHeader
+        title="Приход товара от поставщика"
+        subtitle={
+          modules.multiCurrency
+            ? 'Пополнение склада с поддержкой валют KGS / USD / RUB'
+            : 'Остатки и закупочные цены обновятся автоматически'
+        }
+        onClose={onClose}
+      />
       <div className="p-5 space-y-4 overflow-y-auto">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className={`grid grid-cols-1 ${modules.multiCurrency ? 'sm:grid-cols-2' : ''} gap-3`}>
           <div>
             <label className="block text-xs font-semibold mb-1.5">Поставщик</label>
             <select
@@ -1016,37 +1131,65 @@ function PurchaseModal({
               onChange={(e) => {
                 setSupplierId(e.target.value);
                 const sup = suppliers.find((x) => x.id === e.target.value);
-                if (sup) setCurrency(sup.currency);
+                if (sup && modules.multiCurrency) setCurrency(sup.currency);
               }}
             >
               <option value="">Разовый поставщик (без долга)</option>
               {suppliers.map((s) => (
-                <option key={s.id} value={s.id}>{s.name} ({s.currency})</option>
+                <option key={s.id} value={s.id}>
+                  {s.name}{modules.multiCurrency ? ` (${s.currency})` : ''}
+                </option>
               ))}
             </select>
           </div>
-          <div>
-            <label className="block text-xs font-semibold mb-1.5">Валюта накладной</label>
-            <select className="dp-input" value={currency} onChange={(e) => setCurrency(e.target.value as Currency)}>
-              <option value="KGS">Сом (KGS)</option>
-              <option value="USD">Доллар (USD · {settings.fxRates.USD} сом)</option>
-              <option value="RUB">Рубль (RUB · {settings.fxRates.RUB} сом)</option>
-            </select>
-          </div>
+          {modules.multiCurrency && (
+            <div>
+              <label className="block text-xs font-semibold mb-1.5">Валюта накладной</label>
+              <select className="dp-input" value={currency} onChange={(e) => setCurrency(e.target.value as Currency)}>
+                <option value="KGS">Сом (KGS)</option>
+                <option value="USD">Доллар (USD · {settings.fxRates.USD} сом)</option>
+                <option value="RUB">Рубль (RUB · {settings.fxRates.RUB} сом)</option>
+              </select>
+            </div>
+          )}
         </div>
 
-        {/* Add product picker */}
-        <div className="flex gap-2">
-          <select className="dp-input flex-1" value={pickProductId} onChange={(e) => setPickProductId(e.target.value)}>
-            {products.filter((p) => !p.archived).map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} (ост: {p.stock} {p.unit})
-              </option>
-            ))}
-          </select>
-          <button type="button" onClick={addProductRow} className="px-3.5 py-2 dp-btn-primary text-xs flex items-center gap-1 shrink-0">
-            <Plus className="w-4 h-4" /> Добавить
-          </button>
+        {/* Searchable product picker */}
+        <div className="space-y-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[var(--ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              className="dp-input pl-8 py-1.5 text-xs"
+              placeholder="Найти товар по названию, артикулу или штрих-коду..."
+              value={productSearch}
+              onChange={(e) => setProductSearch(e.target.value)}
+            />
+          </div>
+          <div className="flex gap-2">
+            <select
+              className="dp-input flex-1 text-xs"
+              value={effectivePickId}
+              onChange={(e) => setPickProductId(e.target.value)}
+            >
+              {filteredProducts.length === 0 ? (
+                <option value="">Товары не найдены</option>
+              ) : (
+                filteredProducts.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} (ост: {p.stock} {p.unit})
+                  </option>
+                ))
+              )}
+            </select>
+            <button
+              type="button"
+              onClick={() => addProductRow()}
+              disabled={!effectivePickId}
+              className="px-3.5 py-2 dp-btn-primary text-xs flex items-center gap-1 shrink-0 disabled:opacity-50"
+            >
+              <Plus className="w-4 h-4" /> Добавить
+            </button>
+          </div>
         </div>
 
         {/* Rows */}
@@ -1095,15 +1238,17 @@ function PurchaseModal({
                   />
                 </div>
                 <div className="flex flex-col items-end">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, packMode: !x.packMode } : x)))
-                    }
-                    className="text-[11px] font-semibold text-[var(--green)] underline cursor-pointer"
-                  >
-                    {r.packMode ? 'В штуках' : `Упак (×${r.packQty})`}
-                  </button>
+                  {modules.wholesaleStroy && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, packMode: !x.packMode } : x)))
+                      }
+                      className="text-[11px] font-semibold text-[var(--green)] underline cursor-pointer"
+                    >
+                      {r.packMode ? 'В штуках' : `Упак (×${r.packQty})`}
+                    </button>
+                  )}
                   <span className="text-xs font-bold tabular-nums mt-1">
                     {formatMoney(r.qty * r.unitPrice, currency)}
                   </span>
@@ -1137,7 +1282,7 @@ function PurchaseModal({
             <div>
               <label className="text-[11px] font-semibold block mb-1">Счёт оплаты</label>
               <select className="dp-input py-1.5 text-xs" value={payMethod} onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}>
-                {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => (
+                {walletOptions.map((m) => (
                   <option key={m} value={m}>{PAYMENT_METHOD_LABELS[m].ru}</option>
                 ))}
               </select>
@@ -1178,7 +1323,11 @@ function ReturnItemsModal({
   initialSupplierId?: string;
   onClose: () => void;
 }) {
-  const { customers, suppliers, products, transactions, settings, currentStaff, notify } = useApp();
+  const { customers, suppliers, products, transactions, settings, activeWallets, modules, currentStaff, notify } = useApp();
+  const walletOptions = useMemo(
+    () => getSelectableWallets(activeWallets, undefined, false, modules.multiCurrency),
+    [activeWallets, modules.multiCurrency]
+  );
   const [customerId, setCustomerId] = useState(initialCustomerId || '');
   const [supplierId, setSupplierId] = useState(initialSupplierId || suppliers[0]?.id || '');
   const [settlement, setSettlement] = useState<'reduce_debt' | 'money'>('reduce_debt');
@@ -1503,7 +1652,7 @@ function ReturnItemsModal({
               value={payMethod}
               onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}
             >
-              {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map((m) => (
+              {walletOptions.map((m) => (
                 <option key={m} value={m}>{PAYMENT_METHOD_LABELS[m].ru}</option>
               ))}
             </select>
@@ -1547,8 +1696,11 @@ function NotebookImportModal({
   initialMode: 'customers' | 'suppliers';
   onClose: () => void;
 }) {
-  const { customers, suppliers, settings, currentStaff, notify } = useApp();
-  const [kindMode, setKindMode] = useState<'customers' | 'suppliers'>(initialMode);
+  const { customers, suppliers, settings, modules, currentStaff, notify } = useApp();
+  const canViewSuppliers = currentStaff.role !== 'seller';
+  const [kindMode, setKindMode] = useState<'customers' | 'suppliers'>(
+    canViewSuppliers ? initialMode : 'customers'
+  );
   const [rows, setRows] = useState<NotebookRow[]>(() =>
     Array.from({ length: 5 }, () => createEmptyNotebookRow())
   );
@@ -1736,15 +1888,17 @@ function NotebookImportModal({
             >
               Мне должны (клиенты)
             </button>
-            <button
-              type="button"
-              onClick={() => setKindMode('suppliers')}
-              className={`px-3.5 py-2 cursor-pointer ${
-                kindMode === 'suppliers' ? 'bg-[var(--green)] text-white' : 'bg-[var(--card)]'
-              }`}
-            >
-              Я должен (поставщики)
-            </button>
+            {canViewSuppliers && (
+              <button
+                type="button"
+                onClick={() => setKindMode('suppliers')}
+                className={`px-3.5 py-2 cursor-pointer ${
+                  kindMode === 'suppliers' ? 'bg-[var(--green)] text-white' : 'bg-[var(--card)]'
+                }`}
+              >
+                Я должен (поставщики)
+              </button>
+            )}
           </div>
           <button
             type="button"
@@ -1764,7 +1918,7 @@ function NotebookImportModal({
                   {kindMode === 'customers' ? 'Имя клиента *' : 'Поставщик *'}
                 </th>
                 <th className="text-right px-2 py-2 font-semibold">Сумма долга *</th>
-                <th className="text-left px-2 py-2 font-semibold">Валюта</th>
+                {modules.multiCurrency && <th className="text-left px-2 py-2 font-semibold">Валюта</th>}
                 <th className="text-left px-2 py-2 font-semibold">Дата / срок</th>
                 <th className="text-left px-2 py-2 font-semibold">Телефон</th>
                 <th className="w-8" />
@@ -1793,17 +1947,19 @@ function NotebookImportModal({
                       onChange={(e) => updateRow(idx, { amount: e.target.value })}
                     />
                   </td>
-                  <td className="px-1.5 py-1.5">
-                    <select
-                      className="dp-input py-1.5 text-xs w-20"
-                      value={r.currency}
-                      onChange={(e) => updateRow(idx, { currency: e.target.value as Currency })}
-                    >
-                      <option value="KGS">сом</option>
-                      <option value="USD">$</option>
-                      <option value="RUB">₽</option>
-                    </select>
-                  </td>
+                  {modules.multiCurrency && (
+                    <td className="px-1.5 py-1.5">
+                      <select
+                        className="dp-input py-1.5 text-xs w-20"
+                        value={r.currency}
+                        onChange={(e) => updateRow(idx, { currency: e.target.value as Currency })}
+                      >
+                        <option value="KGS">сом</option>
+                        <option value="USD">$</option>
+                        <option value="RUB">₽</option>
+                      </select>
+                    </td>
+                  )}
                   <td className="px-1.5 py-1.5">
                     <input
                       type="date"

@@ -12,43 +12,18 @@ function offlinePwaPlugin(): Plugin {
       const distDir = path.resolve(process.cwd(), 'dist');
       if (!fs.existsSync(distDir)) return;
 
-      // 1. Write Web App Manifest
-      const manifest = {
-        name: 'Esep — Учёт продаж, склада и финансов',
-        short_name: 'Esep',
-        description:
-          'Учёт продаж, склада, долгов, смет и кассы для бизнеса.',
-        theme_color: '#2563EB',
-        background_color: '#f8fafc',
-        display: 'standalone',
-        orientation: 'any',
-        start_url: '/',
-        scope: '/',
-        lang: 'ru',
-        icons: [
-          {
-            src: '/icon.svg',
-            sizes: 'any',
-            type: 'image/svg+xml',
-            purpose: 'any maskable',
-          },
-        ],
-      };
-      fs.writeFileSync(
-        path.join(distDir, 'manifest.webmanifest'),
-        JSON.stringify(manifest, null, 2),
-        'utf8'
-      );
-
-      // 2. Collect all built static assets for 100% offline precache
-      const precacheUrls: string[] = ['/', '/index.html', '/manifest.webmanifest'];
+      // Collect core app-shell assets for fast, resilient offline precache
+      // (skip screenshots and lazily loaded xlsx chunk so mobile SW install is instant even on 3G)
+      const precacheUrls: string[] = ['/index.html', '/manifest.webmanifest'];
       const walk = (dir: string, prefix = '') => {
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
           const full = path.join(dir, entry.name);
           const rel = `${prefix}/${entry.name}`;
           if (entry.isDirectory()) {
+            if (rel === '/screenshots') continue;
             walk(full, rel);
           } else if (entry.name !== 'sw.js') {
+            if (rel.includes('xlsx')) continue;
             if (!precacheUrls.includes(rel)) precacheUrls.push(rel);
           }
         }
@@ -62,15 +37,17 @@ const PRECACHE_URLS = ${JSON.stringify(precacheUrls, null, 2)};
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME)
+      .then((cache) => Promise.allSettled(PRECACHE_URLS.map((u) => cache.add(u))))
+      .then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    ).then(() => self.clients.claim())
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
 });
 
@@ -84,23 +61,27 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests: network-first with instant offline cache fallback
+  // Navigation requests (/?source=pwa, /?page=pos, /): network-first, cache only valid 200 HTML
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((c) => c.put('/index.html', clone));
-          return res;
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (res && res.ok && ct.includes('text/html')) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put('/index.html', clone));
+            return res;
+          }
+          return caches.match('/index.html', { ignoreSearch: true }).then((cached) => cached || res);
         })
-        .catch(() => caches.match('/index.html').then((r) => r || caches.match('/')))
+        .catch(() => caches.match('/index.html', { ignoreSearch: true }))
     );
     return;
   }
 
-  // Static assets: cache-first, fallback to network and update cache
+  // Static assets: cache-first, fallback to network and update cache on 200 OK
   event.respondWith(
-    caches.match(req).then((cached) => {
+    caches.match(req, { ignoreSearch: true }).then((cached) => {
       if (cached) return cached;
       return fetch(req).then((res) => {
         if (res && res.status === 200 && url.origin === self.location.origin) {
@@ -114,7 +95,7 @@ self.addEventListener('fetch', (event) => {
 });
 `;
       fs.writeFileSync(path.join(distDir, 'sw.js'), swSource, 'utf8');
-      console.log(`[Esep PWA] Generated dist/sw.js (${precacheUrls.length} precached assets) & dist/manifest.webmanifest`);
+      console.log(`[Esep PWA] Generated dist/sw.js (${precacheUrls.length} core precached assets)`);
     },
   };
 }
@@ -138,7 +119,6 @@ export default defineConfig({
         manualChunks: {
           vendor: ['react', 'react-dom', 'dexie', 'dexie-react-hooks', 'lucide-react'],
           firebase: ['firebase/app', 'firebase/auth', 'firebase/firestore'],
-          xlsx: ['xlsx'],
         },
       },
     },

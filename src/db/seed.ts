@@ -112,6 +112,7 @@ export function createBlankSettings(params: {
 }): StoreSettings {
   const now = nowLocalIso();
   const bType = params.businessType || 'shop';
+  const isProTrade = bType === 'stroy' || bType === 'wholesale';
   return {
     id: 'main',
     onboardingCompleted: params.onboardingCompleted ?? true,
@@ -145,13 +146,19 @@ export function createBlankSettings(params: {
       sellerPhone: params.phone || '',
       showDebtAfter: true,
       showAddress: true,
-      showWeight: bType === 'stroy' || bType === 'wholesale',
+      showWeight: isProTrade,
       showQr: true,
+      autoPrintAfterSale: isProTrade,
       whatsappSaleTemplate:
         'Здравствуйте, {клиент}! Накладная {номер} от {дата} ({магазин}).\nСумма: {сумма}\nОплачено: {оплачено}\nТекущий долг: {долг}\n\nРеквизиты MBank: {mbank}',
       whatsappDebtTemplate:
         'Здравствуйте, {клиент}! Напоминаем о задолженности в «{магазин}».\nСумма к оплате: {долг}.\nРеквизиты MBank: {mbank}.',
     },
+    modules: {
+      wholesaleStroy: isProTrade,
+      multiCurrency: isProTrade || (params.baseCurrency && params.baseCurrency !== 'KGS') || false,
+    },
+    activeWallets: isProTrade ? ['cash', 'mbank', 'optima', 'usd_cash'] : ['cash', 'mbank'],
     expenseCategories: [
       'Аренда',
       'Зарплата',

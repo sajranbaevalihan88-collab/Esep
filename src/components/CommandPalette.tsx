@@ -26,6 +26,7 @@ export function CommandPalette() {
     suppliers,
     transactions,
     settings,
+    modules,
     setPage,
     setQuickModal,
     triggerSync,
@@ -88,13 +89,17 @@ export function CommandPalette() {
         icon: BookOpen,
         run: () => setQuickModal({ kind: 'notebook_import', kindMode: 'customers' }),
       },
-      {
-        id: 'act_quote',
-        title: 'Создать смету / КП',
-        sub: 'Коммерческое предложение с конвертацией в продажу',
-        icon: Calculator,
-        run: () => setPage('quotes'),
-      },
+      ...(modules.wholesaleStroy
+        ? [
+            {
+              id: 'act_quote',
+              title: 'Создать смету / КП',
+              sub: 'Коммерческое предложение с конвертацией в продажу',
+              icon: Calculator,
+              run: () => setPage('quotes'),
+            },
+          ]
+        : []),
       {
         id: 'act_sync',
         title: 'Синхронизировать данные',
@@ -103,7 +108,7 @@ export function CommandPalette() {
         run: () => void triggerSync(false),
       },
     ],
-    [setPage, setQuickModal, syncState.pendingCount, triggerSync]
+    [modules.wholesaleStroy, setPage, setQuickModal, syncState.pendingCount, triggerSync]
   );
 
   const matchedProducts = useMemo(() => {
@@ -211,7 +216,7 @@ export function CommandPalette() {
                     key={p.id}
                     onClick={() => {
                       setCommandOpen(false);
-                      setPage('stock');
+                      setPage('stock', { itemId: p.id });
                     }}
                     className="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-[var(--surface-hover)] text-left cursor-pointer"
                   >
@@ -249,7 +254,7 @@ export function CommandPalette() {
                       key={c.id}
                       onClick={() => {
                         setCommandOpen(false);
-                        setPage('customers');
+                        setPage('customers', { tab: 'customers', itemId: c.id });
                       }}
                       className="w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-[var(--surface-hover)] text-left cursor-pointer"
                     >

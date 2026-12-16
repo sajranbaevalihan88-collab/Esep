@@ -1,13 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
   Camera,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   Download,
   Edit3,
   History,
   MessageCircle,
+  Minus,
   Plus,
   Search,
   ShoppingBag,
@@ -47,11 +50,15 @@ export function StockPage() {
     transactions,
     stocktakes,
     settings,
+    modules,
     currentStaff,
+    pageIntent,
+    clearPageIntent,
     setQuickModal,
     notify,
   } = useApp();
 
+  const canEditStock = currentStaff.permissions.canEditStock;
   const [tab, setTab] = useState<'list' | 'reorder' | 'stocktake' | 'archive'>('list');
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('all');
@@ -60,6 +67,21 @@ export function StockPage() {
   const [adjustDelta, setAdjustDelta] = useState<string>('-1');
   const [adjustReason, setAdjustReason] = useState<string>('Брак / бой при погрузке');
   const [historyProduct, setHistoryProduct] = useState<Product | null>(null);
+
+  useEffect(() => {
+    if (!pageIntent) return;
+    if (pageIntent.tab === 'reorder' || pageIntent.tab === 'stocktake' || pageIntent.tab === 'archive') {
+      setTab(pageIntent.tab);
+    }
+    if (pageIntent.itemId) {
+      const target = products.find((p) => p.id === pageIntent.itemId);
+      if (target) {
+        setSearch(target.name);
+        if (canEditStock) setEditingProduct(target);
+      }
+    }
+    clearPageIntent();
+  }, [pageIntent, products, canEditStock, clearPageIntent]);
 
   // Stocktake interactive state
   const [activeStocktake, setActiveStocktake] = useState<StocktakeSession | null>(null);
@@ -189,33 +211,37 @@ export function StockPage() {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <button
-            onClick={() => setQuickModal({ kind: 'purchase' })}
-            className="px-3.5 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
-          >
-            <Truck className="w-4 h-4 text-[var(--green)]" />
-            Получил товар
-          </button>
+          {canEditStock && (
+            <>
+              <button
+                onClick={() => setQuickModal({ kind: 'purchase' })}
+                className="px-3 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Truck className="w-4 h-4 text-[var(--green)]" />
+                Приход
+              </button>
+              <label className="px-3 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
+                <Upload className="w-4 h-4" />
+                Импорт
+                <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={handleImportExcel} />
+              </label>
+              <button
+                onClick={openNewProduct}
+                className="px-3.5 py-2 dp-btn-primary text-xs sm:text-sm flex items-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" />
+                Товар
+              </button>
+            </>
+          )}
           <button
             onClick={() =>
-              exportFullExcelWorkbook({ settings, products, customers, suppliers, transactions })
+              void exportFullExcelWorkbook({ settings, products, customers, suppliers, transactions })
             }
             className="px-3 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
           >
             <Download className="w-4 h-4" />
             Excel
-          </button>
-          <label className="px-3 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
-            <Upload className="w-4 h-4" />
-            Импорт
-            <input type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={handleImportExcel} />
-          </label>
-          <button
-            onClick={openNewProduct}
-            className="px-4 py-2 dp-btn-primary text-xs sm:text-sm flex items-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" />
-            Добавить товар
           </button>
         </div>
       </div>
@@ -292,7 +318,7 @@ export function StockPage() {
               />
             </div>
             <select
-              className="dp-input w-auto min-w-[180px]"
+              className="dp-input w-full sm:w-auto sm:min-w-[180px]"
               value={catFilter}
               onChange={(e) => setCatFilter(e.target.value)}
             >
@@ -304,7 +330,91 @@ export function StockPage() {
             </select>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Product Cards */}
+          <div className="md:hidden divide-y divide-[var(--line)]">
+            {filteredList.map((p) => {
+              const margin = getProductMargin(p, settings.fxRates);
+              const low = p.stock <= p.minStock;
+              return (
+                <div key={p.id} className="p-3.5 space-y-2">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      {p.photoDataUrl && (
+                        <img
+                          src={p.photoDataUrl}
+                          alt=""
+                          className="w-11 h-11 rounded-lg object-cover border border-[var(--line)] shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm leading-snug">{p.name}</div>
+                        <div className="text-[11px] text-[var(--ink-muted)] mt-0.5">
+                          {p.category} · {p.sku}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 font-bold px-2 py-0.5 rounded-lg text-xs tabular-nums ${
+                        p.stock <= 0
+                          ? 'bg-[var(--danger-bg)] text-[var(--danger-ink)]'
+                          : low
+                            ? 'bg-[var(--warn-bg)] text-[var(--warn-ink)]'
+                            : 'bg-[var(--success-bg)] text-[var(--success-ink)]'
+                      }`}
+                    >
+                      {formatNumber(p.stock)} {p.unit}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-xs pt-1">
+                    <div className="flex items-center gap-3 tabular-nums">
+                      <span className="font-extrabold text-[var(--green)] text-sm">{formatMoney(p.retailPrice)}</span>
+                      {currentStaff.permissions.canViewCostProfit && (
+                        <span className="text-[var(--ink-muted)]">
+                          Зак: {formatMoney(p.purchasePrice, p.purchaseCurrency)} ({margin.marginPct}%)
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => setHistoryProduct(p)}
+                        className="p-2 rounded-lg bg-[var(--surface-soft)] text-[var(--green)] cursor-pointer"
+                        title="История"
+                      >
+                        <History className="w-4 h-4" />
+                      </button>
+                      {canEditStock && (
+                        <>
+                          <button
+                            onClick={() => {
+                              setAdjustProduct(p);
+                              setAdjustDelta('-1');
+                              setAdjustReason('Списание / пересчёт');
+                            }}
+                            className="p-2 rounded-lg bg-[var(--surface-soft)] text-[var(--warn-ink)] cursor-pointer"
+                            title="Списать"
+                          >
+                            <SlidersHorizontal className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => setEditingProduct(p)}
+                            className="p-2 rounded-lg bg-[var(--surface-soft)] text-[var(--ink-soft)] cursor-pointer"
+                            title="Изменить"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            {filteredList.length === 0 && (
+              <div className="p-8 text-center text-xs text-[var(--ink-muted)]">Товары не найдены</div>
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse text-sm">
               <thead>
                 <tr className="border-b border-[var(--line)] bg-[var(--surface-soft)] text-[11px] uppercase text-[var(--ink-muted)]">
@@ -395,17 +505,19 @@ export function StockPage() {
                         </>
                       )}
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <button
-                          onClick={() => {
-                            setAdjustProduct(p);
-                            setAdjustDelta('-1');
-                            setAdjustReason('Списание / бой / пересчёт');
-                          }}
-                          className="p-1.5 rounded-lg hover:bg-[var(--surface-soft)] text-[var(--warn-ink)] cursor-pointer"
-                          title="Списать / скорректировать остаток"
-                        >
-                          <SlidersHorizontal className="w-4 h-4" />
-                        </button>
+                        {canEditStock && (
+                          <button
+                            onClick={() => {
+                              setAdjustProduct(p);
+                              setAdjustDelta('-1');
+                              setAdjustReason('Списание / бой / пересчёт');
+                            }}
+                            className="p-1.5 rounded-lg hover:bg-[var(--surface-soft)] text-[var(--warn-ink)] cursor-pointer"
+                            title="Списать / скорректировать остаток"
+                          >
+                            <SlidersHorizontal className="w-4 h-4" />
+                          </button>
+                        )}
                         <button
                           onClick={() => setHistoryProduct(p)}
                           className="p-1.5 rounded-lg hover:bg-[var(--surface-soft)] text-[var(--green)] cursor-pointer"
@@ -413,24 +525,28 @@ export function StockPage() {
                         >
                           <History className="w-4 h-4" />
                         </button>
-                        <button
-                          onClick={() => setEditingProduct(p)}
-                          className="p-1.5 rounded-lg hover:bg-[var(--surface-soft)] text-[var(--ink-soft)] cursor-pointer"
-                          title="Редактировать"
-                        >
-                          <Edit3 className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() =>
-                            void saveEntity('products', { ...p, archived: !p.archived }).then(() =>
-                              notify(p.archived ? 'Товар восстановлен из архива' : 'Товар перемещён в архив', 'info')
-                            )
-                          }
-                          className="p-1.5 rounded-lg hover:bg-[var(--surface-soft)] text-[var(--ink-muted)] cursor-pointer"
-                          title={p.archived ? 'Восстановить' : 'В архив'}
-                        >
-                          <Archive className="w-4 h-4" />
-                        </button>
+                        {canEditStock && (
+                          <>
+                            <button
+                              onClick={() => setEditingProduct(p)}
+                              className="p-1.5 rounded-lg hover:bg-[var(--surface-soft)] text-[var(--ink-soft)] cursor-pointer"
+                              title="Редактировать"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() =>
+                                void saveEntity('products', { ...p, archived: !p.archived }).then(() =>
+                                  notify(p.archived ? 'Товар восстановлен из архива' : 'Товар перемещён в архив', 'info')
+                                )
+                              }
+                              className="p-1.5 rounded-lg hover:bg-[var(--surface-soft)] text-[var(--ink-muted)] cursor-pointer"
+                              title={p.archived ? 'Восстановить' : 'В архив'}
+                            >
+                              <Archive className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
                       </td>
                     </tr>
                   );
@@ -536,9 +652,11 @@ export function StockPage() {
                     Пересчитайте фактические остатки на складе — система покажет недостачу или излишек в штуках и сомах.
                   </p>
                 </div>
-                <button onClick={startNewStocktake} className="px-4 py-2.5 dp-btn-primary text-sm">
-                  Начать новую ревизию
-                </button>
+                {canEditStock && (
+                  <button onClick={startNewStocktake} className="px-4 py-2.5 dp-btn-primary text-sm">
+                    Начать новую ревизию
+                  </button>
+                )}
               </div>
 
               {stocktakes.length > 0 && (
@@ -585,7 +703,90 @@ export function StockPage() {
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
+              {/* Mobile Stocktake Cards */}
+              <div className="md:hidden divide-y divide-[var(--line)] border border-[var(--line)] rounded-xl overflow-hidden">
+                {activeStocktake.entries.map((entry, idx) => {
+                  const diff = Math.round((entry.actualQty - entry.expectedQty) * 100) / 100;
+                  return (
+                    <div key={entry.productId} className="p-3 bg-[var(--card)] space-y-2">
+                      <div className="flex items-start justify-between gap-2 text-xs">
+                        <span className="font-bold">{entry.productName}</span>
+                        <span className="text-[var(--ink-muted)] shrink-0">
+                          Учёт: {entry.expectedQty} {entry.unit}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setActiveStocktake((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      entries: prev.entries.map((x, i) =>
+                                        i === idx ? { ...x, actualQty: Math.max(0, x.actualQty - 1) } : x
+                                      ),
+                                    }
+                                  : null
+                              )
+                            }
+                            className="w-9 h-9 rounded-lg border border-[var(--control-border)] flex items-center justify-center cursor-pointer"
+                          >
+                            <Minus className="w-4 h-4" />
+                          </button>
+                          <input
+                            type="number"
+                            step="any"
+                            className="w-20 text-center dp-input py-1.5 font-bold tabular-nums"
+                            value={entry.actualQty}
+                            onChange={(e) => {
+                              const val = Number(e.target.value) || 0;
+                              setActiveStocktake((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      entries: prev.entries.map((x, i) =>
+                                        i === idx ? { ...x, actualQty: val } : x
+                                      ),
+                                    }
+                                  : null
+                              );
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setActiveStocktake((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      entries: prev.entries.map((x, i) =>
+                                        i === idx ? { ...x, actualQty: x.actualQty + 1 } : x
+                                      ),
+                                    }
+                                  : null
+                              )
+                            }
+                            className="w-9 h-9 rounded-lg border border-[var(--control-border)] flex items-center justify-center cursor-pointer"
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
+                        </div>
+                        <span
+                          className={`text-xs font-extrabold tabular-nums ${
+                            diff < 0 ? 'text-[var(--danger-ink)]' : diff > 0 ? 'text-[var(--success-ink)]' : 'text-[var(--ink-muted)]'
+                          }`}
+                        >
+                          {diff > 0 ? `+${diff}` : diff} {entry.unit}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-sm border-collapse">
                   <thead>
                     <tr className="border-b border-[var(--line)] text-[11px] uppercase text-[var(--ink-muted)] text-left">
@@ -797,8 +998,9 @@ function ProductEditorModal({
   onClose: () => void;
   onSaved: (keepOpen: boolean) => void;
 }) {
-  const { currentStaff, settings, notify } = useApp();
+  const { currentStaff, settings, modules, notify } = useApp();
   const [form, setForm] = useState<Partial<Product>>(initial);
+  const [showMore, setShowMore] = useState(Boolean(initial.id));
 
   const save = async (keepOpen: boolean) => {
     if (!form.name?.trim()) {
@@ -863,62 +1065,20 @@ function ProductEditorModal({
         </div>
 
         <div className="p-5 space-y-4 overflow-y-auto">
-          <div className="flex items-center gap-3">
-            {form.photoDataUrl ? (
-              <img
-                src={form.photoDataUrl}
-                alt=""
-                className="w-16 h-16 rounded-xl object-cover border border-[var(--line)] shrink-0"
-              />
-            ) : (
-              <div className="w-16 h-16 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] flex items-center justify-center text-[var(--ink-muted)] shrink-0">
-                <Camera className="w-5 h-5" />
-              </div>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="px-3 py-1.5 dp-btn-secondary text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5">
-                <Camera className="w-3.5 h-3.5 text-[var(--green)]" />
-                {form.photoDataUrl ? 'Сменить фото' : 'Загрузить фото'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    const dataUrl = await compressImageFile(file, { maxDim: 480, quality: 0.78 });
-                    setForm((prev) => ({ ...prev, photoDataUrl: dataUrl }));
-                  }}
-                />
-              </label>
-              {form.photoDataUrl && (
-                <button
-                  type="button"
-                  onClick={() => setForm((prev) => ({ ...prev, photoDataUrl: undefined }))}
-                  className="text-xs text-[var(--danger-ink)] hover:underline cursor-pointer"
-                >
-                  Убрать
-                </button>
-              )}
-              <span className="text-[11px] text-[var(--ink-muted)] w-full">
-                Отображается в кассе и в онлайн-витрине для клиентов
-              </span>
-            </div>
-          </div>
-
+          {/* 5 Essential Fields always visible */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
               <label className="block text-xs font-semibold mb-1">Название товара *</label>
               <input
                 className="dp-input"
-                placeholder="Например: Цемент Кант М400 50кг"
+                placeholder="Например: Цемент М400 50кг"
                 value={form.name || ''}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
                 autoFocus
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold mb-1">Единица измерения</label>
+              <label className="block text-xs font-semibold mb-1">Ед. измерения</label>
               <select
                 className="dp-input"
                 value={form.unit || 'шт'}
@@ -931,100 +1091,29 @@ function ProductEditorModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-semibold mb-1">Категория</label>
+              <label className="block text-xs font-semibold mb-1">Цена продажи</label>
               <input
-                list="dp-cats"
-                className="dp-input"
-                value={form.category || ''}
-                onChange={(e) => setForm({ ...form, category: e.target.value })}
-              />
-              <datalist id="dp-cats">
-                {categories.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Код (SKU)</label>
-              <input
-                className="dp-input"
-                placeholder="CEM-400"
-                value={form.sku || ''}
-                onChange={(e) => setForm({ ...form, sku: e.target.value })}
+                type="number"
+                step="any"
+                className="dp-input font-bold"
+                value={form.retailPrice ?? 0}
+                onChange={(e) => setForm({ ...form, retailPrice: Number(e.target.value) })}
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold mb-1">Штрихкод</label>
+              <label className="block text-xs font-semibold mb-1">Цена закупки</label>
               <input
+                type="number"
+                step="any"
                 className="dp-input"
-                placeholder="470001..."
-                value={form.barcode || ''}
-                onChange={(e) => setForm({ ...form, barcode: e.target.value })}
+                value={form.purchasePrice ?? 0}
+                onChange={(e) => setForm({ ...form, purchasePrice: Number(e.target.value) })}
               />
             </div>
-          </div>
-
-          {/* Prices */}
-          <div className="p-3.5 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] space-y-3">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Цена розница (сом)</label>
-                <input
-                  type="number"
-                  step="any"
-                  className="dp-input font-bold"
-                  value={form.retailPrice ?? 0}
-                  onChange={(e) => setForm({ ...form, retailPrice: Number(e.target.value) })}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Цена опт (сом)</label>
-                <input
-                  type="number"
-                  step="any"
-                  className="dp-input"
-                  value={form.wholesalePrice ?? 0}
-                  onChange={(e) => setForm({ ...form, wholesalePrice: Number(e.target.value) })}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Цена закупки</label>
-                <input
-                  type="number"
-                  step="any"
-                  className="dp-input"
-                  value={form.purchasePrice ?? 0}
-                  onChange={(e) => setForm({ ...form, purchasePrice: Number(e.target.value) })}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Валюта закупки</label>
-                <select
-                  className="dp-input"
-                  value={form.purchaseCurrency || 'KGS'}
-                  onChange={(e) => setForm({ ...form, purchaseCurrency: e.target.value as Currency })}
-                >
-                  <option value="KGS">сом (KGS)</option>
-                  <option value="USD">$ (USD)</option>
-                  <option value="RUB">₽ (RUB)</option>
-                </select>
-              </div>
-            </div>
-            <div className="flex items-center justify-between text-xs">
-              <span>Себестоимость в сомах: <strong>{formatMoney(Math.round(previewMargin.costKgs))}</strong></span>
-              <span className={previewMargin.belowCost ? 'text-[var(--danger-ink)] font-bold flex items-center gap-1' : 'text-[var(--success-ink)] font-bold'}>
-                {previewMargin.belowCost && <AlertTriangle className="w-3.5 h-3.5" />}
-                Прибыль: {formatMoney(Math.round(previewMargin.profitKgs))} ({previewMargin.marginPct}%)
-              </span>
-            </div>
-          </div>
-
-          {/* Stock & Logistics */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
-              <label className="block text-xs font-semibold mb-1">Текущий остаток</label>
+              <label className="block text-xs font-semibold mb-1">Остаток</label>
               <input
                 type="number"
                 step="any"
@@ -1033,71 +1122,202 @@ function ProductEditorModal({
                 onChange={(e) => setForm({ ...form, stock: Number(e.target.value) })}
               />
             </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Мин. остаток</label>
-              <input
-                type="number"
-                step="any"
-                className="dp-input"
-                value={form.minStock ?? 0}
-                onChange={(e) => setForm({ ...form, minStock: Number(e.target.value) })}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">В упаковке ({form.unit})</label>
-              <input
-                type="number"
-                step="any"
-                className="dp-input"
-                value={form.packQty ?? 1}
-                onChange={(e) => setForm({ ...form, packQty: Number(e.target.value) })}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Вес 1 ед., кг</label>
-              <input
-                type="number"
-                step="any"
-                className="dp-input"
-                value={form.weightKg ?? 0}
-                onChange={(e) => setForm({ ...form, weightKg: Number(e.target.value) })}
-              />
-            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold mb-1">Основной поставщик</label>
-              <select
-                className="dp-input"
-                value={form.supplierId || ''}
-                onChange={(e) => setForm({ ...form, supplierId: e.target.value })}
-              >
-                <option value="">Не указан</option>
-                {suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Другие названия (для поиска)</label>
-              <input
-                className="dp-input"
-                placeholder="Через запятую: кафель, плитка..."
-                value={form.aliases || ''}
-                onChange={(e) => setForm({ ...form, aliases: e.target.value })}
-              />
-            </div>
+          <div className="flex items-center justify-between text-xs px-3 py-2 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)]">
+            <span>Себестоимость: <strong>{formatMoney(Math.round(previewMargin.costKgs))}</strong></span>
+            <span className={previewMargin.belowCost ? 'text-[var(--danger-ink)] font-bold flex items-center gap-1' : 'text-[var(--success-ink)] font-bold'}>
+              {previewMargin.belowCost && <AlertTriangle className="w-3.5 h-3.5" />}
+              Прибыль: {formatMoney(Math.round(previewMargin.profitKgs))} ({previewMargin.marginPct}%)
+            </span>
           </div>
 
-          <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.showInCatalog ?? true}
-              onChange={(e) => setForm({ ...form, showInCatalog: e.target.checked })}
-            />
-            <span>Показывать товар в онлайн-каталоге / витрине для клиентов</span>
-          </label>
+          <button
+            type="button"
+            onClick={() => setShowMore((v) => !v)}
+            className="text-xs font-bold text-[var(--green)] flex items-center gap-1 cursor-pointer"
+          >
+            {showMore ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            {showMore ? 'Скрыть доп. параметры' : 'Ещё параметры (категория, штрихкод, фото, мин. остаток...)'}
+          </button>
+
+          {showMore && (
+            <div className="space-y-4 pt-2 border-t border-[var(--line)]">
+              <div className="flex items-center gap-3">
+                {form.photoDataUrl ? (
+                  <img
+                    src={form.photoDataUrl}
+                    alt=""
+                    className="w-14 h-14 rounded-xl object-cover border border-[var(--line)] shrink-0"
+                  />
+                ) : (
+                  <div className="w-14 h-14 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] flex items-center justify-center text-[var(--ink-muted)] shrink-0">
+                    <Camera className="w-5 h-5" />
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="px-3 py-1.5 dp-btn-secondary text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5">
+                    <Camera className="w-3.5 h-3.5 text-[var(--green)]" />
+                    {form.photoDataUrl ? 'Сменить фото' : 'Загрузить фото'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const dataUrl = await compressImageFile(file, { maxDim: 480, quality: 0.78 });
+                        setForm((prev) => ({ ...prev, photoDataUrl: dataUrl }));
+                      }}
+                    />
+                  </label>
+                  {form.photoDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setForm((prev) => ({ ...prev, photoDataUrl: undefined }))}
+                      className="text-xs text-[var(--danger-ink)] hover:underline cursor-pointer"
+                    >
+                      Убрать
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Категория</label>
+                  <input
+                    list="dp-cats"
+                    className="dp-input"
+                    value={form.category || ''}
+                    onChange={(e) => setForm({ ...form, category: e.target.value })}
+                  />
+                  <datalist id="dp-cats">
+                    {categories.map((c) => (
+                      <option key={c} value={c} />
+                    ))}
+                  </datalist>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Код (SKU)</label>
+                  <input
+                    className="dp-input"
+                    placeholder="CEM-400"
+                    value={form.sku || ''}
+                    onChange={(e) => setForm({ ...form, sku: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Штрихкод</label>
+                  <input
+                    className="dp-input"
+                    placeholder="470001..."
+                    value={form.barcode || ''}
+                    onChange={(e) => setForm({ ...form, barcode: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Мин. остаток</label>
+                  <input
+                    type="number"
+                    step="any"
+                    className="dp-input"
+                    value={form.minStock ?? 0}
+                    onChange={(e) => setForm({ ...form, minStock: Number(e.target.value) })}
+                  />
+                </div>
+                {modules.wholesaleStroy && (
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Цена опт (сом)</label>
+                    <input
+                      type="number"
+                      step="any"
+                      className="dp-input"
+                      value={form.wholesalePrice ?? 0}
+                      onChange={(e) => setForm({ ...form, wholesalePrice: Number(e.target.value) })}
+                    />
+                  </div>
+                )}
+                {modules.multiCurrency && (
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Валюта закупки</label>
+                    <select
+                      className="dp-input"
+                      value={form.purchaseCurrency || 'KGS'}
+                      onChange={(e) => setForm({ ...form, purchaseCurrency: e.target.value as Currency })}
+                    >
+                      <option value="KGS">сом (KGS)</option>
+                      <option value="USD">$ (USD)</option>
+                      <option value="RUB">₽ (RUB)</option>
+                    </select>
+                  </div>
+                )}
+                {modules.wholesaleStroy && (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">В упаковке ({form.unit})</label>
+                      <input
+                        type="number"
+                        step="any"
+                        className="dp-input"
+                        value={form.packQty ?? 1}
+                        onChange={(e) => setForm({ ...form, packQty: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Вес 1 ед., кг</label>
+                      <input
+                        type="number"
+                        step="any"
+                        className="dp-input"
+                        value={form.weightKg ?? 0}
+                        onChange={(e) => setForm({ ...form, weightKg: Number(e.target.value) })}
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Поставщик</label>
+                  <select
+                    className="dp-input"
+                    value={form.supplierId || ''}
+                    onChange={(e) => setForm({ ...form, supplierId: e.target.value })}
+                  >
+                    <option value="">Не указан</option>
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Другие названия (для поиска)</label>
+                  <input
+                    className="dp-input"
+                    placeholder="Через запятую: кафель, плитка..."
+                    value={form.aliases || ''}
+                    onChange={(e) => setForm({ ...form, aliases: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              {modules.catalog && (
+                <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.showInCatalog ?? true}
+                    onChange={(e) => setForm({ ...form, showInCatalog: e.target.checked })}
+                  />
+                  <span>Показывать в онлайн-витрине для клиентов</span>
+                </label>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="px-5 py-3.5 border-t border-[var(--line)] flex flex-wrap justify-end gap-2 bg-[var(--surface-soft)]">

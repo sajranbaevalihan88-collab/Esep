@@ -15,6 +15,7 @@ import type {
   CatalogOrder,
   Customer,
   DocumentItem,
+  PaymentMethod,
   Product,
   Quote,
   StaffMember,
@@ -31,7 +32,12 @@ import {
   saveCachedSession,
   type AuthSession,
 } from '../services/authService';
-import { firebaseSignOut, subscribeFirebaseAuth } from '../services/firebase';
+import {
+  firebaseSignOut,
+  resolveFirebaseRedirectResult,
+  subscribeFirebaseAuth,
+} from '../services/firebase';
+import { usePwaInstall, type PwaInstallState } from '../hooks/usePwaInstall';
 
 export type QuickModalType =
   | null
@@ -52,10 +58,25 @@ export type PrintPayload =
   | { kind: 'quote'; quote: Quote }
   | { kind: 'statement'; customer: Customer };
 
+export interface PageIntent {
+  tab?: string;
+  filter?: string;
+  itemId?: string;
+}
+
 export interface ToastItem {
   id: string;
   message: string;
   tone: 'success' | 'error' | 'info' | 'warn';
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
+export interface ResolvedModules {
+  wholesaleStroy: boolean;
+  multiCurrency: boolean;
+  catalog: boolean;
+  autoPrintAfterSale: boolean;
 }
 
 interface AppContextValue {
@@ -66,8 +87,12 @@ interface AppContextValue {
   setAuthSession: (s: AuthSession | null) => void;
   logoutAccount: () => Promise<void>;
   page: AppPage;
-  setPage: (p: AppPage) => void;
+  setPage: (p: AppPage, intent?: PageIntent) => void;
+  pageIntent: PageIntent | null;
+  clearPageIntent: () => void;
   settings: StoreSettings;
+  modules: ResolvedModules;
+  activeWallets: PaymentMethod[];
   products: Product[];
   customers: Customer[];
   suppliers: Supplier[];
@@ -95,9 +120,12 @@ interface AppContextValue {
   posPrefill: { quoteId?: string; orderId?: string; customerId?: string; documentId?: string; editTxId?: string } | null;
   setPosPrefill: (p: { quoteId?: string; orderId?: string; customerId?: string; documentId?: string; editTxId?: string } | null) => void;
   toasts: ToastItem[];
-  notify: (message: string, tone?: ToastItem['tone']) => void;
-  canInstallPwa: boolean;
-  installPwa: () => Promise<void>;
+  notify: (
+    message: string,
+    tone?: ToastItem['tone'],
+    action?: { label: string; onClick: () => void }
+  ) => void;
+  pwa: PwaInstallState;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -106,6 +134,7 @@ const FALLBACK_SETTINGS = createBlankSettings({
   storeName: 'Мой магазин',
   onboardingCompleted: false,
 });
+
 const FALLBACK_STAFF: StaffMember = {
   id: 'stf_owner',
   name: 'Владелец',
@@ -118,11 +147,33 @@ const FALLBACK_STAFF: StaffMember = {
   updatedAt: '',
 };
 
+const VALID_PAGES = new Set<AppPage>([
+  'dashboard',
+  'pos',
+  'customers',
+  'stock',
+  'cashbox',
+  'quotes',
+  'catalog',
+  'settings',
+]);
+
+function readInitialPage(): AppPage {
+  try {
+    const p = new URLSearchParams(window.location.search).get('page') as AppPage | null;
+    if (p && VALID_PAGES.has(p)) return p;
+  } catch {
+    // ignore
+  }
+  return 'dashboard';
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [accountLoading, setAccountLoading] = useState(false);
   const [authSession, setAuthSessionState] = useState<AuthSession | null>(() => loadCachedSession());
-  const [page, setPage] = useState<AppPage>('dashboard');
+  const [page, setPageState] = useState<AppPage>(() => readInitialPage());
+  const [pageIntent, setPageIntent] = useState<PageIntent | null>(null);
   const [activeStaffId, setActiveStaffId] = useState<string>(() => {
     try {
       return localStorage.getItem('esep_active_staff') || 'stf_owner';
@@ -142,14 +193,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     editTxId?: string;
   } | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  const pwa = usePwaInstall();
 
-  const notify = (message: string, tone: ToastItem['tone'] = 'success') => {
+  const setPage = (p: AppPage, intent?: PageIntent) => {
+    setPageState(p);
+    if (intent) setPageIntent(intent);
+  };
+
+  const clearPageIntent = () => setPageIntent(null);
+
+  const notify = (
+    message: string,
+    tone: ToastItem['tone'] = 'success',
+    action?: { label: string; onClick: () => void }
+  ) => {
     const id = uid('tst');
-    setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+    setToasts((prev) => [
+      ...prev.slice(-3),
+      { id, message, tone, actionLabel: action?.label, onAction: action?.onClick },
+    ]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 3800);
+    }, action ? 6500 : 3800);
   };
 
   useEffect(() => {
@@ -157,30 +222,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const unsub = syncEngine.subscribe((snap) => setSyncState(snap));
 
-    // Keep cached Firebase auth session refreshed whenever online
-    const unsubFb = subscribeFirebaseAuth((fbUser) => {
-      if (fbUser) {
-        const syncedSession: AuthSession = {
-          uid: fbUser.uid,
-          email: fbUser.email || '',
-          displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Владелец',
-          photoURL: fbUser.photoURL || undefined,
-          provider: fbUser.providerData.some((p) => p.providerId === 'google.com')
-            ? 'firebase_google'
-            : 'firebase_email',
-          storeKey: `fb_${fbUser.uid}`,
-          signedInAt: new Date().toISOString(),
-        };
-        saveCachedSession(syncedSession);
-        setAuthSessionState((prev) => (prev?.uid === syncedSession.uid ? prev : syncedSession));
-      }
+    const applyFirebaseUser = (fbUser: { uid: string; email: string | null; displayName: string | null; photoURL: string | null; providerData: { providerId: string }[] }) => {
+      const syncedSession: AuthSession = {
+        uid: fbUser.uid,
+        email: fbUser.email || '',
+        displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Владелец',
+        photoURL: fbUser.photoURL || undefined,
+        provider: fbUser.providerData.some((p) => p.providerId === 'google.com')
+          ? 'firebase_google'
+          : 'firebase_email',
+        storeKey: `fb_${fbUser.uid}`,
+        signedInAt: new Date().toISOString(),
+      };
+      saveCachedSession(syncedSession);
+      setAuthSessionState((prev) => (prev?.uid === syncedSession.uid ? prev : syncedSession));
+    };
+
+    // Complete mobile Google redirect sign-in if returning from OAuth redirect
+    void resolveFirebaseRedirectResult().then((u) => {
+      if (u) applyFirebaseUser(u);
     });
 
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e);
-    };
-    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    // Keep cached Firebase auth session refreshed whenever online
+    const unsubFb = subscribeFirebaseAuth((fbUser) => {
+      if (fbUser) applyFirebaseUser(fbUser);
+    });
 
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -193,13 +259,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => {
       unsub();
       unsubFb();
-      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, []);
 
-  // Strict per-account data isolation: switching accounts or creating a new account
-  // NEVER inherits demo data or another user's local records.
+  // Strict per-account data isolation
   useEffect(() => {
     if (!authSession) return;
     let cancelled = false;
@@ -212,12 +276,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const storedUid = typeof ownerRec?.value === 'string' ? ownerRec.value : null;
 
       if (storedUid === authSession.uid && existingSettings) {
-        // Same user reopening app (online or offline) — instant local startup!
         void syncEngine.start();
         return;
       }
 
-      // New user or different user on this browser — wipe previous local store cleanly
       setAccountLoading(true);
       try {
         await clearAllBusinessTables();
@@ -228,14 +290,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           { key: 'lastSyncAt', value: null },
         ]);
 
-        // If online, check cloud first in case this is a returning user signing in on a new device
         if (typeof navigator !== 'undefined' && navigator.onLine) {
           await syncEngine.pullFullSnapshot();
         }
 
         const afterPullSettings = await db.settings.get('main');
         if (!afterPullSettings && !cancelled) {
-          // Brand-new account: create an empty workspace and launch Store Onboarding
           await initializeCleanAccountStore({
             uid: authSession.uid,
             storeKey: authSession.storeKey,
@@ -277,9 +337,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const auditLogs = useLiveQuery(() => db.auditLogs.orderBy('timestamp').reverse().limit(150).toArray(), []) || [];
   const livePendingCount = useLiveQuery(() => db.syncOutbox.where('synced').equals(0).count(), []) ?? syncState.pendingCount;
 
-  // Apply light/dark theme attribute on <html>
+  // Resolve business modules & active wallets gracefully for both new and migrated stores
+  const modules = useMemo<ResolvedModules>(() => {
+    const isProTrade = settings.businessType === 'stroy' || settings.businessType === 'wholesale';
+    return {
+      wholesaleStroy: settings.modules?.wholesaleStroy ?? isProTrade,
+      multiCurrency: settings.modules?.multiCurrency ?? isProTrade,
+      catalog: Boolean(settings.catalogEnabled),
+      autoPrintAfterSale: settings.invoiceSettings?.autoPrintAfterSale ?? isProTrade,
+    };
+  }, [settings]);
+
+  const activeWallets = useMemo<PaymentMethod[]>(() => {
+    const base: PaymentMethod[] =
+      settings.activeWallets && settings.activeWallets.length > 0
+        ? settings.activeWallets
+        : modules.multiCurrency
+          ? ['cash', 'mbank', 'optima', 'usd_cash']
+          : ['cash', 'mbank'];
+    return modules.multiCurrency ? base : base.filter((w) => w !== 'usd_cash');
+  }, [settings.activeWallets, modules.multiCurrency]);
+
+  // Apply light/dark theme attribute on <html> and keep <meta name="theme-color"> synced
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', settings.theme || 'light');
+    const theme = settings.theme || 'light';
+    document.documentElement.setAttribute('data-theme', theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', theme === 'dark' ? '#0b1120' : '#2563EB');
+    }
   }, [settings.theme]);
 
   // Debounced auto-push when pending changes appear while online
@@ -351,6 +437,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       invoiceSettings: patch.invoiceSettings
         ? { ...settings.invoiceSettings, ...patch.invoiceSettings }
         : settings.invoiceSettings,
+      modules: patch.modules
+        ? {
+            wholesaleStroy: patch.modules.wholesaleStroy ?? modules.wholesaleStroy,
+            multiCurrency: patch.modules.multiCurrency ?? modules.multiCurrency,
+          }
+        : settings.modules,
+      activeWallets: patch.activeWallets ?? settings.activeWallets,
       syncConfig: patch.syncConfig
         ? { ...settings.syncConfig, ...patch.syncConfig }
         : settings.syncConfig,
@@ -375,21 +468,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await firebaseSignOut();
     saveCachedSession(null);
     setAuthSessionState(null);
-    setPage('dashboard');
+    setPageState('dashboard');
     notify('Вы вышли из аккаунта', 'info');
-  };
-
-  const installPwa = async () => {
-    if (!deferredPrompt) {
-      notify('В браузере нажмите «Установить приложение» в адресной строке или «На экран Домой»', 'info');
-      return;
-    }
-    deferredPrompt.prompt();
-    const res = await deferredPrompt.userChoice;
-    if (res?.outcome === 'accepted') {
-      notify('Esep установлен как офлайн-приложение!', 'success');
-    }
-    setDeferredPrompt(null);
   };
 
   const tr = (key: TranslationKey) => t(settings.language || 'ru', key);
@@ -403,7 +483,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     logoutAccount,
     page,
     setPage,
+    pageIntent,
+    clearPageIntent,
     settings,
+    modules,
+    activeWallets,
     products: products.filter((p) => !p.deletedAt),
     customers: customers.filter((c) => !c.deletedAt),
     suppliers: suppliers.filter((s) => !s.deletedAt),
@@ -432,8 +516,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setPosPrefill,
     toasts,
     notify,
-    canInstallPwa: Boolean(deferredPrompt),
-    installPwa,
+    pwa,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

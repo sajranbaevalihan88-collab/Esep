@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -326,6 +327,8 @@ async function fetchLiveFxRates() {
   };
 }
 
+const COMPRESSIBLE_EXTS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.webmanifest', '.svg']);
+
 function serveStatic(req, res, pathname) {
   if (!fs.existsSync(DIST_DIR)) {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -334,18 +337,28 @@ function serveStatic(req, res, pathname) {
   }
 
   const safePath = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '');
+  const requestedExt = path.extname(safePath).toLowerCase();
   let filePath = path.join(DIST_DIR, safePath === '/' ? 'index.html' : safePath);
 
   if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    // Return real 404 for missing static assets (.png, .js, .webmanifest, etc.) so PWA checks never get HTML
+    if (requestedExt && requestedExt !== '.html') {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return;
+    }
     filePath = path.join(DIST_DIR, 'index.html');
   }
 
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
   const isImmutable = pathname.startsWith('/assets/');
-  const cacheHeader = isImmutable
-    ? 'public, max-age=31536000, immutable'
-    : 'no-cache, must-revalidate';
+  const isSw = pathname === '/sw.js';
+  const cacheHeader = isSw
+    ? 'no-cache, no-store, must-revalidate'
+    : isImmutable
+      ? 'public, max-age=31536000, immutable'
+      : 'no-cache, must-revalidate';
 
   fs.readFile(filePath, (err, content) => {
     if (err) {
@@ -353,10 +366,33 @@ function serveStatic(req, res, pathname) {
       res.end('Not found');
       return;
     }
-    res.writeHead(200, {
+    const headers = {
       'Content-Type': contentType,
       'Cache-Control': cacheHeader,
-    });
+    };
+    if (isSw) {
+      headers['Service-Worker-Allowed'] = '/';
+    }
+
+    const ae = String(req.headers['accept-encoding'] || '');
+    if (COMPRESSIBLE_EXTS.has(ext) && content.length > 1024) {
+      if (ae.includes('br')) {
+        headers['Content-Encoding'] = 'br';
+        headers['Vary'] = 'Accept-Encoding';
+        res.writeHead(200, headers);
+        res.end(zlib.brotliCompressSync(content));
+        return;
+      }
+      if (ae.includes('gzip')) {
+        headers['Content-Encoding'] = 'gzip';
+        headers['Vary'] = 'Accept-Encoding';
+        res.writeHead(200, headers);
+        res.end(zlib.gzipSync(content));
+        return;
+      }
+    }
+
+    res.writeHead(200, headers);
     res.end(content);
   });
 }

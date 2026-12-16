@@ -4,7 +4,6 @@ import {
   ArrowDownLeft,
   ArrowRight,
   ArrowUpRight,
-  BellRing,
   Boxes,
   Calculator,
   CheckCircle2,
@@ -15,7 +14,6 @@ import {
   Printer,
   Receipt,
   ShoppingBag,
-  ShoppingCart,
   TrendingUp,
   Truck,
   Users,
@@ -41,13 +39,14 @@ import type { PaymentMethod, Transaction } from '../types/domain';
 export function DashboardPage() {
   const {
     settings,
+    modules,
+    activeWallets,
     products,
     customers,
     suppliers,
     transactions,
     orders,
     currentStaff,
-    updateSettings,
     setPage,
     setPosPrefill,
     setQuickModal,
@@ -73,6 +72,11 @@ export function DashboardPage() {
       wallets.card +
       Math.round(wallets.usd_cash * settings.fxRates.USD);
 
+    // Show configured active wallets + any wallet that currently holds non-zero balance
+    const visibleWallets = (Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).filter(
+      (m) => activeWallets.includes(m) || Math.abs(wallets[m] || 0) > 0.009
+    );
+
     const customerLedgers = customers.map((c) => ({
       customer: c,
       ...computeCustomerLedger(c, transactions, settings.fxRates),
@@ -95,11 +99,12 @@ export function DashboardPage() {
       (tx) => !tx.voided && tx.type === 'sale' && (tx.deliveryStatus === 'partial' || tx.deliveryStatus === 'stored')
     );
     const newOrders = orders.filter((o) => o.status === 'new');
-    const recentTx = [...transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
+    const recentTx = [...transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
 
     return {
       todayMetrics,
       wallets,
+      visibleWallets,
       totalCashAndBankKgs,
       totalCustomerDebtKgs,
       overdueCount,
@@ -110,7 +115,7 @@ export function DashboardPage() {
       newOrders,
       recentTx,
     };
-  }, [transactions, settings, today, customers, suppliers, products, orders]);
+  }, [transactions, settings, activeWallets, today, customers, suppliers, products, orders]);
 
   const openDeliverModal = (tx: Transaction) => {
     const initial: Record<string, number> = {};
@@ -130,151 +135,85 @@ export function DashboardPage() {
   };
 
   const isBrandNewStore = products.length === 0 && transactions.length === 0;
-
-  if (settings.viewMode === 'simple') {
-    return (
-      <div className="max-w-3xl mx-auto space-y-5">
-        <div className="dp-card p-6 flex items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-extrabold tracking-tight">{settings.storeName}</h1>
-            <p className="text-sm text-[var(--ink-soft)] mt-1">
-              Сегодня продано: <strong>{formatMoney(metrics.todayMetrics.salesTotalKgs)}</strong> · В кассе:{' '}
-              <strong>{formatMoney(metrics.wallets.cash)}</strong>
-            </p>
-          </div>
-          <button
-            onClick={() => void updateSettings({ viewMode: 'full' })}
-            className="px-3.5 py-2 dp-btn-secondary text-xs font-semibold shrink-0"
-          >
-            Полный вид →
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <button
-            onClick={() => setPage('pos')}
-            className="dp-card p-6 text-left bg-[var(--green)] text-white border-none hover:brightness-105 transition cursor-pointer"
-          >
-            <div className="w-11 h-11 rounded-2xl bg-white/15 flex items-center justify-center mb-4">
-              <ShoppingCart className="w-5 h-5 text-white" />
-            </div>
-            <div className="text-lg font-bold">{tr('btn_new_sale')}</div>
-            <div className="text-xs text-white/80 mt-1">Наличные, перевод или в долг</div>
-          </button>
-
-          <button
-            onClick={() => setQuickModal({ kind: 'payment_in' })}
-            className="dp-card p-6 text-left hover:border-[var(--green)] transition cursor-pointer"
-          >
-            <div className="w-11 h-11 rounded-2xl bg-[var(--green-soft)] text-[var(--green)] flex items-center justify-center mb-4">
-              <CreditCard className="w-5 h-5" />
-            </div>
-            <div className="text-lg font-bold">{tr('btn_receive_payment')}</div>
-            <div className="text-xs text-[var(--ink-muted)] mt-1">
-              Долги клиентов: {formatMoney(metrics.totalCustomerDebtKgs)}
-            </div>
-          </button>
-
-          <button
-            onClick={() => setPage('remind')}
-            className="dp-card p-6 text-left hover:border-[var(--green)] transition cursor-pointer"
-          >
-            <div className="w-11 h-11 rounded-2xl bg-[var(--warn-bg)] text-[var(--warn-ink)] flex items-center justify-center mb-4">
-              <BellRing className="w-5 h-5" />
-            </div>
-            <div className="text-lg font-bold">{tr('btn_remind_debt')}</div>
-            <div className="text-xs text-[var(--ink-muted)] mt-1">
-              {metrics.overdueCount > 0 ? `Просрочено: ${metrics.overdueCount}` : 'Отправить в WhatsApp'}
-            </div>
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <button onClick={() => setQuickModal({ kind: 'purchase' })} className="dp-card p-4 text-left hover:bg-[var(--surface-hover)] cursor-pointer">
-            <Truck className="w-5 h-5 text-[var(--green)] mb-2" />
-            <div className="text-sm font-semibold">Приход товара</div>
-          </button>
-          <button onClick={() => setQuickModal({ kind: 'expense' })} className="dp-card p-4 text-left hover:bg-[var(--surface-hover)] cursor-pointer">
-            <Receipt className="w-5 h-5 text-[var(--warn-ink)] mb-2" />
-            <div className="text-sm font-semibold">Расход</div>
-          </button>
-          <button onClick={() => setPage('stock')} className="dp-card p-4 text-left hover:bg-[var(--surface-hover)] cursor-pointer">
-            <Boxes className="w-5 h-5 text-[var(--green)] mb-2" />
-            <div className="text-sm font-semibold">Склад ({products.length})</div>
-          </button>
-          <button onClick={() => setPage('cashbox')} className="dp-card p-4 text-left hover:bg-[var(--surface-hover)] cursor-pointer">
-            <Wallet className="w-5 h-5 text-[var(--green)] mb-2" />
-            <div className="text-sm font-semibold">Касса</div>
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   const maxChartVal = Math.max(1000, ...metrics.dailySeries.map((d) => Math.max(d.sales, d.profit)));
+  const showStored = modules.wholesaleStroy || metrics.partialDeliveries.length > 0;
+  const showCatalogAlert = modules.catalog && metrics.newOrders.length > 0;
   const hasAlerts =
     metrics.overdueCount > 0 ||
     metrics.analytics.reorderList.length > 0 ||
-    metrics.newOrders.length > 0 ||
-    metrics.partialDeliveries.length > 0;
+    showCatalogAlert ||
+    (showStored && metrics.partialDeliveries.length > 0);
 
   return (
     <div className="space-y-5">
-      {/* Clean Page Header & Quick Actions */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Header & Quick Actions */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight">{settings.storeName}</h1>
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">{settings.storeName}</h1>
           <p className="text-xs text-[var(--ink-muted)] mt-0.5 capitalize">
-            {new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+            {new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })}
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
           <button
             onClick={() => setPage('pos')}
-            className="px-4 py-2.5 dp-btn-primary text-sm flex items-center gap-2 shadow-xs"
+            className="px-4 py-2.5 dp-btn-primary text-xs sm:text-sm flex items-center gap-1.5 shadow-xs"
           >
             <Plus className="w-4 h-4" />
             {tr('btn_new_sale')}
           </button>
           <button
             onClick={() => setQuickModal({ kind: 'payment_in' })}
-            className="px-3.5 py-2.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
+            className="px-3 py-2.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
           >
             <CreditCard className="w-4 h-4 text-[var(--green)]" />
             Оплата
           </button>
-          <button
-            onClick={() => setQuickModal({ kind: 'purchase' })}
-            className="px-3.5 py-2.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
-          >
-            <Truck className="w-4 h-4 text-[var(--green)]" />
-            Приход
-          </button>
+          {currentStaff.role !== 'seller' && (
+            <button
+              onClick={() => setQuickModal({ kind: 'purchase' })}
+              className="px-3 py-2.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Truck className="w-4 h-4 text-[var(--green)]" />
+              Приход
+            </button>
+          )}
           <button
             onClick={() => setQuickModal({ kind: 'expense' })}
-            className="px-3.5 py-2.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
+            className="px-3 py-2.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
           >
             <Receipt className="w-4 h-4 text-[var(--danger-ink)]" />
             Расход
           </button>
-          <button
-            onClick={() => setPage('quotes')}
-            className="px-3.5 py-2.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
-          >
-            <Calculator className="w-4 h-4 text-[var(--ink-soft)]" />
-            Смета
-          </button>
+          {modules.wholesaleStroy && (
+            <button
+              onClick={() => setPage('quotes')}
+              className="px-3 py-2.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Calculator className="w-4 h-4 text-[var(--ink-soft)]" />
+              Сметы
+            </button>
+          )}
+          {modules.catalog && (
+            <button
+              onClick={() => setPage('catalog')}
+              className="px-3 py-2.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
+            >
+              <ShoppingBag className="w-4 h-4 text-[var(--green)]" />
+              Витрина
+            </button>
+          )}
         </div>
       </div>
 
-      {/* First-Time Clean Store Getting Started Strip */}
+      {/* First-Time Getting Started Strip */}
       {isBrandNewStore && (
         <div className="dp-card p-5 border-[var(--green-border)] bg-[var(--green-wash)] space-y-4">
           <div>
             <h2 className="font-bold text-base">С чего начать работу</h2>
             <p className="text-xs text-[var(--ink-soft)] mt-0.5">
-              Ваш магазин создан и пуст. Добавьте первые позиции и проведите первую продажу.
+              Магазин готов. Добавьте товары, перенесите старые долги из тетради или оформите первую продажу.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -290,13 +229,13 @@ export function DashboardPage() {
               <Boxes className="w-5 h-5 text-[var(--green)] shrink-0" />
             </button>
             <button
-              onClick={() => setPage('customers')}
+              onClick={() => setQuickModal({ kind: 'notebook_import', kindMode: 'customers' })}
               className="p-4 rounded-xl bg-[var(--card)] border border-[var(--line)] hover:border-[var(--green)] text-left flex items-center justify-between gap-3 transition cursor-pointer"
             >
               <div>
                 <div className="text-xs font-bold text-[var(--green)]">Шаг 2</div>
-                <div className="text-sm font-bold mt-0.5">Добавить клиентов</div>
-                <div className="text-xs text-[var(--ink-muted)] mt-0.5">Контакты и текущие долги</div>
+                <div className="text-sm font-bold mt-0.5">Долги из тетради</div>
+                <div className="text-xs text-[var(--ink-muted)] mt-0.5">Быстрый перенос списком</div>
               </div>
               <Users className="w-5 h-5 text-[var(--green)] shrink-0" />
             </button>
@@ -307,7 +246,7 @@ export function DashboardPage() {
               <div>
                 <div className="text-xs font-bold text-[var(--green)]">Шаг 3</div>
                 <div className="text-sm font-bold mt-0.5">Первая продажа</div>
-                <div className="text-xs text-[var(--ink-muted)] mt-0.5">С чеком и накладной</div>
+                <div className="text-xs text-[var(--ink-muted)] mt-0.5">Наличные, MBank или долг</div>
               </div>
               <ArrowRight className="w-5 h-5 text-[var(--green)] shrink-0" />
             </button>
@@ -315,15 +254,15 @@ export function DashboardPage() {
         </div>
       )}
 
-      {/* 6 KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+      {/* Clean KPI Grid */}
+      <div className="grid grid-cols-2 xl:grid-cols-3 gap-3">
         <KpiCard
           title={tr('kpi_today_sales')}
           value={formatMoney(metrics.todayMetrics.salesTotalKgs)}
-          sub={`Чеков: ${metrics.todayMetrics.salesCount} · В долг: ${formatMoney(metrics.todayMetrics.salesCreditKgs)}`}
+          sub={`Чеков: ${metrics.todayMetrics.salesCount} · Долг: ${formatMoney(metrics.todayMetrics.salesCreditKgs)}`}
           icon={TrendingUp}
           tone="blue"
-          onClick={() => setPage('transactions')}
+          onClick={() => setPage('cashbox', { tab: 'operations' })}
         />
         <KpiCard
           title={tr('kpi_cashbox')}
@@ -331,60 +270,62 @@ export function DashboardPage() {
           sub={`Нал: ${formatMoney(metrics.wallets.cash)} · MBank: ${formatMoney(metrics.wallets.mbank)}`}
           icon={Wallet}
           tone="blue"
-          onClick={() => setPage('cashbox')}
+          onClick={() => setPage('cashbox', { tab: 'shift' })}
         />
         <KpiCard
           title={tr('kpi_customer_debt')}
           value={formatMoney(metrics.totalCustomerDebtKgs)}
           sub={
             metrics.overdueCount > 0
-              ? `Просрочено у ${metrics.overdueCount} клиентов`
+              ? `Просрочено: ${metrics.overdueCount}`
               : 'Просрочек нет'
           }
           icon={ArrowDownLeft}
           tone={metrics.overdueCount > 0 ? 'danger' : 'neutral'}
-          onClick={() => setPage('customers')}
+          onClick={() => setPage('customers', { tab: 'customers', filter: metrics.overdueCount > 0 ? 'overdue' : 'debtors' })}
         />
-        <KpiCard
-          title={tr('kpi_supplier_debt')}
-          value={formatMoney(metrics.totalSupplierDebtKgs)}
-          sub={`Поставщиков: ${suppliers.length}`}
-          icon={ArrowUpRight}
-          tone="warn"
-          onClick={() => setPage('suppliers')}
-        />
+        {currentStaff.role !== 'seller' && (
+          <KpiCard
+            title={tr('kpi_supplier_debt')}
+            value={formatMoney(metrics.totalSupplierDebtKgs)}
+            sub={`Поставщиков: ${suppliers.length}`}
+            icon={ArrowUpRight}
+            tone="warn"
+            onClick={() => setPage('customers', { tab: 'suppliers' })}
+          />
+        )}
         {currentStaff.permissions.canViewCostProfit ? (
           <KpiCard
             title={tr('kpi_today_profit')}
             value={formatMoney(metrics.todayMetrics.netProfitKgs)}
-            sub={`Валовая: ${formatMoney(metrics.todayMetrics.grossProfitKgs)} · Расходы: ${formatMoney(metrics.todayMetrics.expensesKgs)}`}
+            sub={`Расходы: ${formatMoney(metrics.todayMetrics.expensesKgs)}`}
             icon={CheckCircle2}
             tone={metrics.todayMetrics.netProfitKgs >= 0 ? 'success' : 'danger'}
-            onClick={() => setPage('analytics')}
+            onClick={() => setPage('cashbox', { tab: 'analytics' })}
           />
         ) : (
           <KpiCard
             title="Расходы сегодня"
             value={formatMoney(metrics.todayMetrics.expensesKgs)}
-            sub="Все операционные расходы"
+            sub="Все расходы за день"
             icon={Receipt}
             tone="neutral"
-            onClick={() => setPage('cashbox')}
+            onClick={() => setPage('cashbox', { tab: 'operations' })}
           />
         )}
         <KpiCard
           title={tr('kpi_stock_value')}
           value={formatMoney(metrics.analytics.totalInventoryRetailKgs)}
-          sub={`Закупка: ${formatMoney(metrics.analytics.totalInventoryCostKgs)} · Мало: ${metrics.analytics.reorderList.length}`}
+          sub={`Мало товара: ${metrics.analytics.reorderList.length} поз.`}
           icon={Boxes}
           tone={metrics.analytics.reorderList.length > 0 ? 'warn' : 'neutral'}
           onClick={() => setPage('stock')}
         />
       </div>
 
-      {/* Main Middle Grid: 14-Day Chart + Actionable Alerts */}
+      {/* Middle Grid: 14-Day Chart + Actionable Alerts */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 min-w-0">
-        <div className="xl:col-span-2 dp-card p-5 min-w-0 overflow-hidden">
+        <div className="xl:col-span-2 dp-card p-4 sm:p-5 min-w-0 overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
               <h2 className="font-bold text-base">Динамика за 14 дней</h2>
@@ -403,17 +344,17 @@ export function DashboardPage() {
           </div>
 
           <div className="overflow-x-auto">
-            <div className="h-[210px] min-w-[320px] flex items-end gap-1 sm:gap-2 pt-6 pb-1 relative">
+            <div className="h-[190px] min-w-[300px] flex items-end gap-1 sm:gap-2 pt-6 pb-1 relative">
               {metrics.dailySeries.map((day, idx) => {
-                const salesH = Math.max(4, Math.round((day.sales / maxChartVal) * 155));
-                const profitH = Math.max(2, Math.round((Math.max(0, day.profit) / maxChartVal) * 155));
+                const salesH = Math.max(4, Math.round((day.sales / maxChartVal) * 140));
+                const profitH = Math.max(2, Math.round((Math.max(0, day.profit) / maxChartVal) * 140));
                 const isHovered = hoveredDay === idx;
                 return (
                   <div
                     key={day.date}
                     onMouseEnter={() => setHoveredDay(idx)}
                     onMouseLeave={() => setHoveredDay(null)}
-                    className="flex-1 flex flex-col items-center justify-end h-full relative group"
+                    className="flex-1 flex flex-col items-center justify-end h-full relative"
                   >
                     {isHovered && (
                       <div className="absolute -top-2 z-10 px-2.5 py-1.5 rounded-lg bg-[#0f172a] text-white text-[11px] whitespace-nowrap shadow-lg pointer-events-none">
@@ -449,7 +390,7 @@ export function DashboardPage() {
         </div>
 
         {/* Actionable Alerts */}
-        <div className="dp-card p-5 flex flex-col justify-between space-y-4">
+        <div className="dp-card p-4 sm:p-5 flex flex-col justify-between space-y-4">
           <div>
             <h2 className="font-bold text-base mb-3">Требует внимания</h2>
 
@@ -465,20 +406,20 @@ export function DashboardPage() {
               <div className="space-y-2.5 text-xs">
                 {metrics.overdueCount > 0 && (
                   <button
-                    onClick={() => setPage('remind')}
+                    onClick={() => setPage('customers', { tab: 'customers', filter: 'overdue' })}
                     className="w-full p-3 rounded-xl bg-[var(--danger-bg)] text-[var(--danger-ink)] flex items-start gap-2.5 text-left hover:brightness-97 cursor-pointer"
                   >
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                     <div>
                       <div className="font-bold">Просроченные долги ({metrics.overdueCount})</div>
-                      <div className="opacity-85 mt-0.5">Отправить напоминание в WhatsApp</div>
+                      <div className="opacity-85 mt-0.5">Открыть список и напомнить в WhatsApp</div>
                     </div>
                   </button>
                 )}
 
                 {metrics.analytics.reorderList.length > 0 && (
                   <button
-                    onClick={() => setPage('stock')}
+                    onClick={() => setPage('stock', { tab: 'reorder' })}
                     className="w-full p-3 rounded-xl bg-[var(--warn-bg)] text-[var(--warn-ink)] flex items-start gap-2.5 text-left hover:brightness-97 cursor-pointer"
                   >
                     <Boxes className="w-4 h-4 shrink-0 mt-0.5" />
@@ -494,7 +435,7 @@ export function DashboardPage() {
                   </button>
                 )}
 
-                {metrics.newOrders.length > 0 && (
+                {showCatalogAlert && (
                   <button
                     onClick={() => setPage('catalog')}
                     className="w-full p-3 rounded-xl bg-[var(--green-soft)] text-[var(--green)] flex items-start gap-2.5 text-left hover:brightness-97 cursor-pointer"
@@ -507,7 +448,7 @@ export function DashboardPage() {
                   </button>
                 )}
 
-                {metrics.partialDeliveries.length > 0 && (
+                {showStored && metrics.partialDeliveries.length > 0 && (
                   <div className="p-3 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] space-y-2">
                     <div className="flex items-center gap-1.5 font-bold text-[var(--ink)]">
                       <PackageCheck className="w-4 h-4 text-[var(--green)]" />
@@ -540,11 +481,11 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {/* Bottom Row: Wallets Overview + Recent Operations */}
+      {/* Bottom Row: Active Wallets + Recent Operations */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-        <div className="dp-card p-5 space-y-3">
+        <div className="dp-card p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="font-bold text-base">Счета и кассы</h2>
+            <h2 className="font-bold text-base">Счета и касса</h2>
             <button
               onClick={() => setQuickModal({ kind: 'transfer' })}
               className="text-xs font-semibold text-[var(--green)] hover:underline cursor-pointer"
@@ -553,7 +494,7 @@ export function DashboardPage() {
             </button>
           </div>
           <div className="space-y-2">
-            {(['cash', 'mbank', 'optima', 'odengi', 'usd_cash'] as PaymentMethod[]).map((m) => (
+            {metrics.visibleWallets.map((m) => (
               <div
                 key={m}
                 className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] text-sm"
@@ -567,48 +508,42 @@ export function DashboardPage() {
           </div>
         </div>
 
-        <div className="xl:col-span-2 dp-card p-5">
+        <div className="xl:col-span-2 dp-card p-4 sm:p-5">
           <div className="flex items-center justify-between mb-3">
             <h2 className="font-bold text-base">Последние операции</h2>
             <button
-              onClick={() => setPage('transactions')}
+              onClick={() => setPage('cashbox', { tab: 'operations' })}
               className="text-xs font-semibold text-[var(--green)] hover:underline cursor-pointer"
             >
-              Все операции ({transactions.length}) →
+              Все ({transactions.length}) →
             </button>
           </div>
 
           {metrics.recentTx.length === 0 ? (
-            <div className="py-10 text-center text-sm text-[var(--ink-muted)]">
+            <div className="py-8 text-center text-sm text-[var(--ink-muted)]">
               Операций пока нет. Нажмите «Новая продажа», чтобы создать первую запись.
             </div>
           ) : (
             <div className="divide-y divide-[var(--line)]">
               {metrics.recentTx.map((tx) => (
-                <div key={tx.id} className="py-2.5 flex items-center justify-between gap-3 text-sm">
+                <div key={tx.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono font-bold px-1.5 py-0.5 rounded bg-[var(--surface-soft)] border border-[var(--line)]">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded bg-[var(--surface-soft)] border border-[var(--line)] shrink-0">
                         {tx.number}
                       </span>
                       <span className={`font-semibold truncate ${tx.voided ? 'line-through opacity-50' : ''}`}>
                         {tx.customerName || tx.supplierName || tx.expenseCategory || tx.notes || tx.type}
                       </span>
-                      {tx.deliveryStatus === 'partial' && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[var(--warn-bg)] text-[var(--warn-ink)]">
-                          Хранение
-                        </span>
-                      )}
                     </div>
-                    <div className="text-xs text-[var(--ink-muted)] mt-0.5">
+                    <div className="text-[11px] text-[var(--ink-muted)] mt-0.5">
                       {formatDateRu(tx.date, true)} · {tx.staffName}
-                      {tx.branchName ? ` · ${tx.branchName}` : ''}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0">
                     <div className="text-right tabular-nums">
                       <div
-                        className={`font-bold ${
+                        className={`font-bold text-xs sm:text-sm ${
                           tx.type === 'expense' ||
                           tx.type === 'payment_out' ||
                           tx.type === 'purchase' ||
@@ -623,8 +558,8 @@ export function DashboardPage() {
                         {formatMoney(tx.total, tx.currency)}
                       </div>
                       {tx.debtDelta > 0 && tx.type === 'sale' && (
-                        <div className="text-[11px] text-[var(--danger-ink)]">
-                          в долг: {formatMoney(tx.debtDelta, tx.currency)}
+                        <div className="text-[10px] text-[var(--danger-ink)]">
+                          долг: {formatMoney(tx.debtDelta, tx.currency)}
                         </div>
                       )}
                     </div>
@@ -744,17 +679,17 @@ function KpiCard({
   return (
     <button
       onClick={onClick}
-      className="dp-card p-4 text-left hover:border-[var(--green-border)] transition-all flex items-start justify-between gap-3 cursor-pointer"
+      className="dp-card p-3.5 sm:p-4 text-left hover:border-[var(--green-border)] transition-all flex items-start justify-between gap-2 cursor-pointer"
     >
       <div className="min-w-0">
-        <div className="text-xs font-medium text-[var(--ink-muted)]">{title}</div>
-        <div className="text-xl sm:text-2xl font-extrabold tracking-tight mt-1 tabular-nums truncate">
+        <div className="text-[11px] sm:text-xs font-medium text-[var(--ink-muted)] truncate">{title}</div>
+        <div className="text-lg sm:text-2xl font-extrabold tracking-tight mt-1 tabular-nums truncate">
           {value}
         </div>
-        <div className="text-[11.5px] text-[var(--ink-soft)] mt-1 truncate">{sub}</div>
+        <div className="text-[11px] text-[var(--ink-soft)] mt-1 truncate">{sub}</div>
       </div>
-      <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${iconCls}`}>
-        <Icon className="w-5 h-5" />
+      <div className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 ${iconCls}`}>
+        <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
       </div>
     </button>
   );

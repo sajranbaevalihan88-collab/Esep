@@ -4,6 +4,7 @@ import {
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
+  getRedirectResult,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   updateProfile,
@@ -215,6 +216,17 @@ export async function firebaseSignOut(): Promise<void> {
   const auth = getFirebaseAuth();
   if (auth) {
     await signOut(auth).catch(() => {});
+  }
+}
+
+export async function resolveFirebaseRedirectResult(): Promise<User | null> {
+  const auth = getFirebaseAuth();
+  if (!auth) return null;
+  try {
+    const res = await getRedirectResult(auth);
+    return res?.user || null;
+  } catch {
+    return null;
   }
 }
 

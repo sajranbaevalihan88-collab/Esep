@@ -1,15 +1,15 @@
-import * as XLSX from 'xlsx';
 import type { Customer, Product, StoreSettings, Supplier, Transaction, UnitType } from '../types/domain';
 import { UNIT_OPTIONS } from '../types/domain';
 import { computeCustomerLedger, computeSupplierLedger, formatDateRu, nowLocalIso, uid } from './finance';
 
-export function exportFullExcelWorkbook(params: {
+export async function exportFullExcelWorkbook(params: {
   settings: StoreSettings;
   products: Product[];
   customers: Customer[];
   suppliers: Supplier[];
   transactions: Transaction[];
 }) {
+  const XLSX = await import('xlsx');
   const { settings, products, customers, suppliers, transactions } = params;
   const wb = XLSX.utils.book_new();
 
@@ -101,7 +101,8 @@ export function exportFullExcelWorkbook(params: {
   XLSX.writeFile(wb, `${safeName}_Esep_${datePart}.xlsx`);
 }
 
-export function downloadProductsTemplateExcel() {
+export async function downloadProductsTemplateExcel() {
+  const XLSX = await import('xlsx');
   const wb = XLSX.utils.book_new();
   const sample = [
     {
@@ -125,6 +126,7 @@ export function downloadProductsTemplateExcel() {
 }
 
 export async function parseProductsFromExcel(file: File): Promise<Product[]> {
+  const XLSX = await import('xlsx');
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: 'array' });
   const sheet = wb.Sheets[wb.SheetNames[0]];

@@ -350,9 +350,15 @@ export interface StoreSettings {
     showAddress: boolean;
     showWeight: boolean;
     showQr: boolean;
+    autoPrintAfterSale?: boolean;
     whatsappSaleTemplate: string;
     whatsappDebtTemplate: string;
   };
+  modules?: {
+    wholesaleStroy: boolean;
+    multiCurrency: boolean;
+  };
+  activeWallets?: PaymentMethod[];
   expenseCategories: string[];
   productCategories: string[];
   language: 'ru' | 'ky';
@@ -423,14 +429,9 @@ export interface SyncStateSnapshot {
 export type AppPage =
   | 'dashboard'
   | 'pos'
-  | 'quotes'
-  | 'stock'
   | 'customers'
-  | 'suppliers'
-  | 'transactions'
+  | 'stock'
   | 'cashbox'
-  | 'analytics'
+  | 'quotes'
   | 'catalog'
-  | 'documents'
-  | 'remind'
   | 'settings';
