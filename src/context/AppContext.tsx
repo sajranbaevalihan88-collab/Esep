@@ -24,7 +24,9 @@ import type {
   Supplier,
   SyncStateSnapshot,
   Transaction,
+  UnitType,
 } from '../types/domain';
+import type { OcrMode } from '../utils/ocrParser';
 import { t, type TranslationKey } from '../i18n/translations';
 import { uid } from '../utils/finance';
 import {
@@ -39,17 +41,44 @@ import {
 } from '../services/firebase';
 import { usePwaInstall, type PwaInstallState } from '../hooks/usePwaInstall';
 
+export interface PurchasePrefillItem {
+  productId?: string;
+  name?: string;
+  unit?: UnitType;
+  qty: number;
+  unitPrice?: number;
+  packMode?: boolean;
+  packQty?: number;
+}
+
+export interface PosOcrPrefillItem {
+  productId?: string;
+  name: string;
+  unit: UnitType;
+  qty: number;
+  unitPrice: number;
+}
+
 export type QuickModalType =
   | null
   | { kind: 'payment_in'; customerId?: string }
   | { kind: 'payment_out'; supplierId?: string }
-  | { kind: 'expense'; documentId?: string }
+  | {
+      kind: 'expense';
+      documentId?: string;
+      prefillAmount?: number;
+      prefillCategory?: string;
+      prefillDate?: string;
+      prefillNote?: string;
+      prefillPhoto?: string;
+    }
   | { kind: 'transfer' }
   | { kind: 'withdrawal' }
-  | { kind: 'purchase'; supplierId?: string; prefillItems?: { productId: string; qty: number }[] }
+  | { kind: 'purchase'; supplierId?: string; prefillItems?: PurchasePrefillItem[]; documentId?: string }
   | { kind: 'adjustment'; customerId?: string }
   | { kind: 'return_items'; mode: 'customer' | 'supplier'; customerId?: string; supplierId?: string }
   | { kind: 'notebook_import'; kindMode: 'customers' | 'suppliers' }
+  | { kind: 'smart_scan'; initialMode?: OcrMode; notebookKind?: 'customers' | 'suppliers'; documentId?: string }
   | { kind: 'staff_switch' };
 
 export type PrintPayload =
@@ -117,8 +146,28 @@ interface AppContextValue {
   setPrintPayload: (p: PrintPayload) => void;
   commandOpen: boolean;
   setCommandOpen: (open: boolean) => void;
-  posPrefill: { quoteId?: string; orderId?: string; customerId?: string; documentId?: string; editTxId?: string } | null;
-  setPosPrefill: (p: { quoteId?: string; orderId?: string; customerId?: string; documentId?: string; editTxId?: string } | null) => void;
+  posPrefill: {
+    quoteId?: string;
+    orderId?: string;
+    customerId?: string;
+    documentId?: string;
+    editTxId?: string;
+    ocrItems?: PosOcrPrefillItem[];
+    ocrNote?: string;
+    ocrPhoto?: string;
+  } | null;
+  setPosPrefill: (
+    p: {
+      quoteId?: string;
+      orderId?: string;
+      customerId?: string;
+      documentId?: string;
+      editTxId?: string;
+      ocrItems?: PosOcrPrefillItem[];
+      ocrNote?: string;
+      ocrPhoto?: string;
+    } | null
+  ) => void;
   toasts: ToastItem[];
   notify: (
     message: string,

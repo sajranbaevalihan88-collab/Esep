@@ -68,6 +68,7 @@ export function PosPage() {
     currentStaff,
     notify,
     setPrintPayload,
+    setQuickModal,
     posPrefill,
     setPosPrefill,
   } = useApp();
@@ -119,8 +120,9 @@ export function PosPage() {
   const [newProdStock, setNewProdStock] = useState('10');
   const [newProdUnit, setNewProdUnit] = useState<UnitType>('шт');
 
-  // Compressed photo attachment (replaces old "По фото накладной" fake mode)
+  // Compressed photo attachment & linked OCR document
   const [photoDataUrl, setPhotoDataUrl] = useState('');
+  const [linkedDocId, setLinkedDocId] = useState<string | undefined>(undefined);
   const [linkedQuoteId, setLinkedQuoteId] = useState<string | undefined>(undefined);
   const [linkedOrderId, setLinkedOrderId] = useState<string | undefined>(undefined);
 
@@ -141,6 +143,7 @@ export function PosPage() {
     setShowReceiptDiscount(false);
     setNotes('');
     setPhotoDataUrl('');
+    setLinkedDocId(undefined);
     setPartialDeliveryMode(false);
     setLinkedQuoteId(undefined);
     setLinkedOrderId(undefined);
@@ -228,11 +231,35 @@ export function PosPage() {
         setLinkedOrderId(o.id);
         setMobileTab('cart');
       }
+    } else if (posPrefill.ocrItems && posPrefill.ocrItems.length > 0) {
+      setEditingTx(null);
+      if (posPrefill.customerId) setCustomerId(posPrefill.customerId);
+      if (posPrefill.ocrPhoto) setPhotoDataUrl(posPrefill.ocrPhoto);
+      if (posPrefill.documentId) setLinkedDocId(posPrefill.documentId);
+      if (posPrefill.ocrNote) setNotes(posPrefill.ocrNote);
+      const nextCart: LineItem[] = posPrefill.ocrItems.map((it) => {
+        const prod = it.productId ? products.find((p) => p.id === it.productId) : undefined;
+        return calcLineItem({
+          id: uid('li'),
+          productId: prod?.id,
+          name: prod?.name || it.name,
+          sku: prod?.sku,
+          unit: prod?.unit || it.unit,
+          qty: Math.max(0.01, it.qty),
+          deliveredQty: Math.max(0.01, it.qty),
+          unitPrice: it.unitPrice > 0 ? it.unitPrice : prod?.retailPrice || 0,
+          costPriceKgs: prod ? getProductCostKgs(prod, settings.fxRates) : 0,
+          discount: 0,
+          weightKg: prod?.weightKg || 0,
+        });
+      });
+      setCart(nextCart);
+      setMobileTab('cart');
     } else if (posPrefill.customerId) {
       setCustomerId(posPrefill.customerId);
     }
     setPosPrefill(null);
-  }, [posPrefill, transactions, customers, quotes, orders, setPosPrefill]);
+  }, [posPrefill, transactions, customers, quotes, orders, products, settings.fxRates, setPosPrefill]);
 
   const selectedCustomer = useMemo(
     () => customers.find((c) => c.id === customerId),
@@ -607,6 +634,7 @@ export function PosPage() {
       for (const item of cart) {
         if (!item.productId) continue;
         const prod = products.find((p) => p.id === item.productId);
+        if (prod?.isService) continue;
         const prevQty = editingTx
           ? editingTx.items.filter((x) => x.productId === item.productId).reduce((s, x) => s + x.qty, 0)
           : 0;
@@ -630,14 +658,15 @@ export function PosPage() {
         idx === 0 && changeDue > 0 ? { ...p, amount: Math.max(0, p.amount - changeDue) } : p
       );
 
-    let docId: string | undefined = editingTx?.documentId;
-    if (photoDataUrl) {
+    let docId: string | undefined = linkedDocId || editingTx?.documentId;
+    if (photoDataUrl && !docId) {
       docId = uid('doc');
       await saveEntity('documents', {
         id: docId,
         title: `Фото накладной · ${selectedCustomer?.name || 'Розница'} (${formatMoney(total, currency)})`,
         kind: 'invoice',
         imageDataUrl: photoDataUrl,
+        ocrStatus: 'linked',
         extractedTotal: total,
         date: nowLocalIso(),
         staffName: currentStaff.name,
@@ -795,7 +824,16 @@ export function PosPage() {
           </h1>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setQuickModal({ kind: 'smart_scan', initialMode: 'invoice' })}
+            className="px-3 py-2 rounded-xl bg-[var(--green-soft)] text-[var(--green)] border border-[var(--green-border)] hover:brightness-95 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            title="Сфотографировать бумажную накладную или таблицу — позиции добавятся в корзину"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span>По фото</span>
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -805,7 +843,7 @@ export function PosPage() {
             className="px-3 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
           >
             <Plus className="w-3.5 h-3.5 text-[var(--green)]" />
-            <span>Свободная сумма</span>
+            <span>Сумма</span>
           </button>
 
           {/* Mobile Catalog / Cart Switcher */}

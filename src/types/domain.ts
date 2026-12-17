@@ -77,6 +77,7 @@ export interface Product {
   packQty: number;
   weightKg: number;
   aliases: string;
+  isService?: boolean;
   supplierId?: string;
   showInCatalog: boolean;
   catalogOrder: number;
@@ -251,6 +252,10 @@ export interface DocumentItem {
   title: string;
   kind: 'invoice' | 'receipt' | 'notebook' | 'other';
   imageDataUrl: string;
+  imageHash?: string;
+  ocrMode?: 'invoice' | 'purchase' | 'notebook' | 'receipt';
+  ocrRawText?: string;
+  ocrStatus?: 'pending' | 'parsed' | 'linked';
   extractedTotal?: number;
   extractedNote?: string;
   linkedTxId?: string;
@@ -357,6 +362,11 @@ export interface StoreSettings {
   modules?: {
     wholesaleStroy: boolean;
     multiCurrency: boolean;
+  };
+  ocrSettings?: {
+    shopAliases?: string;
+    preventDuplicatePhotos?: boolean;
+    geminiApiKey?: string;
   };
   activeWallets?: PaymentMethod[];
   expenseCategories: string[];

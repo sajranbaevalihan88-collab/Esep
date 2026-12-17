@@ -214,7 +214,7 @@ export async function createTransactionAtomic(
         for (const item of record.items) {
           if (!item.productId) continue;
           const product = await db.products.get(item.productId);
-          if (!product) continue;
+          if (!product || product.isService) continue;
 
           let nextStock = product.stock;
           let nextReserved = product.reservedStock || 0;
@@ -318,7 +318,7 @@ export async function voidTransactionAtomic(
     for (const item of tx.items) {
       if (!item.productId) continue;
       const product = await db.products.get(item.productId);
-      if (!product) continue;
+      if (!product || product.isService) continue;
 
       let nextStock = product.stock;
       let nextReserved = product.reservedStock || 0;
@@ -380,7 +380,7 @@ export async function replaceSaleAtomic(
       for (const item of oldTx.items) {
         if (!item.productId) continue;
         const product = await db.products.get(item.productId);
-        if (!product) continue;
+        if (!product || product.isService) continue;
         const delivered = item.deliveredQty ?? item.qty;
         const storedDelta = Math.max(0, item.qty - delivered);
         const restored: Product = {
@@ -397,7 +397,7 @@ export async function replaceSaleAtomic(
     for (const item of updatedTx.items) {
       if (!item.productId) continue;
       const product = await db.products.get(item.productId);
-      if (!product) continue;
+      if (!product || product.isService) continue;
       const delivered = item.deliveredQty ?? item.qty;
       const storedDelta = Math.max(0, item.qty - delivered);
       const nextProd: Product = {

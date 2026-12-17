@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Camera,
   CheckCircle2,
   Cloud,
   CloudDownload,
@@ -42,6 +43,10 @@ const FAQ_ITEMS = [
   {
     q: 'Как установить Esep на телефон?',
     a: 'Откройте сайт в Google Chrome (Android) или Safari (iPhone) и нажмите «Установить». Если ссылка открылась внутри WhatsApp или Telegram — сначала откройте её в обычном браузере.',
+  },
+  {
+    q: 'Как перенести бумажную таблицу, накладную или тетрадь по фото?',
+    a: 'Нажмите значок камеры («Сканер по фото») на Главной, в Продаже, Приходе, Расходе или в «Переносе тетради». Сфотографируйте страницу — текст и цифры перенесутся в редактируемую таблицу. Работает сразу без интернета; для сложного почерка можно подключить ключ Gemini в «Настройки → Модули и счета».',
   },
   {
     q: 'Как перенести старые долги из бумажной тетради?',
@@ -109,6 +114,12 @@ export function SettingsPage() {
   const [showQr, setShowQr] = useState(settings.invoiceSettings.showQr);
   const [waSaleTpl, setWaSaleTpl] = useState(settings.invoiceSettings.whatsappSaleTemplate);
   const [waDebtTpl, setWaDebtTpl] = useState(settings.invoiceSettings.whatsappDebtTemplate);
+
+  const [shopAliases, setShopAliases] = useState(settings.ocrSettings?.shopAliases || '');
+  const [preventDuplicatePhotos, setPreventDuplicatePhotos] = useState(
+    settings.ocrSettings?.preventDuplicatePhotos !== false
+  );
+  const [geminiApiKey, setGeminiApiKey] = useState(settings.ocrSettings?.geminiApiKey || '');
 
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffPhone, setNewStaffPhone] = useState('');
@@ -427,6 +438,7 @@ export function SettingsPage() {
 
       {/* TAB: MODULES & ACTIVE WALLETS */}
       {canManage && tab === 'modules' && (
+        <div className="space-y-4">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="dp-card p-5 space-y-4">
             <div>
@@ -548,6 +560,99 @@ export function SettingsPage() {
                 })}
             </div>
           </div>
+        </div>
+
+        {/* Photo Table / Invoice Scanner Settings */}
+        <div className="dp-card p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="font-bold text-base flex items-center gap-2">
+                <Camera className="w-4 h-4 text-[var(--green)]" />
+                <span>Сканер бумажных таблиц, накладных и чеков</span>
+              </h2>
+              <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+                Встроенное распознавание текста и цифр работает сразу и без интернета.
+              </p>
+            </div>
+          </div>
+
+          <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] cursor-pointer">
+            <div>
+              <div className="text-sm font-bold">Не принимать одно фото дважды</div>
+              <div className="text-xs text-[var(--ink-muted)] mt-0.5">
+                Предупредит, если эту же страницу накладной или тетради уже сканировали раньше
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              className="mt-1 w-4 h-4 accent-[var(--green)]"
+              checked={preventDuplicatePhotos}
+              onChange={(e) => {
+                setPreventDuplicatePhotos(e.target.checked);
+                void updateSettings({
+                  ocrSettings: {
+                    ...settings.ocrSettings,
+                    shopAliases,
+                    geminiApiKey,
+                    preventDuplicatePhotos: e.target.checked,
+                  },
+                });
+              }}
+            />
+          </label>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold mb-1">
+                Как ваш магазин написан в накладных (через запятую)
+              </label>
+              <input
+                className="dp-input text-xs"
+                placeholder={`Напр.: ${settings.storeName}, ИП Иванов, СтройМаркет`}
+                value={shopAliases}
+                onChange={(e) => setShopAliases(e.target.value)}
+              />
+              <p className="text-[11px] text-[var(--ink-muted)] mt-1">
+                Чтобы сканер отличал ваш магазин от имени клиента или поставщика
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold mb-1">
+                Ключ Gemini Vision (необязательно — для сложного рукописного почерка)
+              </label>
+              <input
+                type="password"
+                className="dp-input text-xs font-mono"
+                placeholder="AIza... (можно оставить пустым)"
+                value={geminiApiKey}
+                onChange={(e) => setGeminiApiKey(e.target.value)}
+              />
+              <p className="text-[11px] text-[var(--ink-muted)] mt-1">
+                Если оставить пустым — используется бесплатный встроенный офлайн-сканер
+              </p>
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={async () => {
+                await updateSettings({
+                  ocrSettings: {
+                    shopAliases: shopAliases.trim(),
+                    preventDuplicatePhotos,
+                    geminiApiKey: geminiApiKey.trim(),
+                  },
+                });
+                notify('Настройки сканера сохранены');
+              }}
+              className="px-4 py-2 dp-btn-primary text-xs font-bold flex items-center gap-1.5"
+            >
+              <CheckCircle2 className="w-4 h-4" /> Сохранить настройки сканера
+            </button>
+          </div>
+        </div>
         </div>
       )}
 

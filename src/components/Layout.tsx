@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import {
   Boxes,
   Calculator,
+  Camera,
   Cloud,
   CloudOff,
   Download,
@@ -54,7 +55,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   } = useApp();
 
   const badges = useMemo(() => {
-    const lowStock = products.filter((p) => !p.archived && p.stock <= p.minStock).length;
+    const lowStock = products.filter((p) => !p.archived && !p.isService && p.stock <= p.minStock).length;
     const overdue = customers.filter(
       (c) => computeCustomerLedger(c, transactions, settings.fxRates).isOverdue
     ).length;
@@ -291,20 +292,41 @@ export function Layout({ children }: { children: React.ReactNode }) {
               </button>
             </div>
 
-            {/* Desktop Left: Quick Search Ctrl+K */}
-            <button
-              onClick={() => setCommandOpen(true)}
-              className="hidden lg:flex items-center gap-2 px-3 py-2 rounded-xl border border-[var(--control-border)] bg-[var(--surface-soft)] hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] text-[13px] flex-1 max-w-[380px] overflow-hidden transition-colors cursor-pointer"
-            >
-              <Search className="w-4 h-4 shrink-0" />
-              <span className="truncate flex-1 text-left">{tr('search_placeholder')}</span>
-              <kbd className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-[var(--card)] border border-[var(--line)]">
-                Ctrl+K
-              </kbd>
-            </button>
+            {/* Desktop Left: Quick Search Ctrl+K + Quick Camera Table Scanner */}
+            <div className="hidden lg:flex items-center gap-2 flex-1 max-w-[520px]">
+              <button
+                onClick={() => setCommandOpen(true)}
+                className="flex items-center gap-2 px-3 py-2 rounded-xl border border-[var(--control-border)] bg-[var(--surface-soft)] hover:bg-[var(--surface-hover)] text-[var(--ink-muted)] text-[13px] flex-1 overflow-hidden transition-colors cursor-pointer"
+              >
+                <Search className="w-4 h-4 shrink-0" />
+                <span className="truncate flex-1 text-left">{tr('search_placeholder')}</span>
+                <kbd className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-[var(--card)] border border-[var(--line)]">
+                  Ctrl+K
+                </kbd>
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuickModal({ kind: 'smart_scan', initialMode: 'invoice' })}
+                className="px-3 py-2 rounded-xl bg-[var(--green-soft)] text-[var(--green)] border border-[var(--green-border)] hover:brightness-95 text-xs font-bold flex items-center gap-1.5 shrink-0 cursor-pointer"
+                title="Сканер бумажных таблиц, накладных, тетрадей и чеков"
+              >
+                <Camera className="w-4 h-4 shrink-0" />
+                <span>Сканер фото</span>
+              </button>
+            </div>
 
-            {/* Right Controls: FX (only if multiCurrency), Sync, Install (visible on phones!), Mobile Settings */}
+            {/* Right Controls: FX (only if multiCurrency), Mobile Scan, Sync, Install (visible on phones!), Mobile Settings */}
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Mobile 1-tap Camera Table Scanner */}
+              <button
+                type="button"
+                onClick={() => setQuickModal({ kind: 'smart_scan', initialMode: 'invoice' })}
+                className="lg:hidden p-2 rounded-xl bg-[var(--green-soft)] text-[var(--green)] border border-[var(--green-border)] cursor-pointer active:scale-95 transition"
+                title="Сканер таблиц и фото"
+                aria-label="Сканер таблиц и фото"
+              >
+                <Camera className="w-4 h-4" />
+              </button>
               {modules.multiCurrency && (
                 <button
                   onClick={() => setPage('settings')}

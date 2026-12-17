@@ -528,17 +528,18 @@ export function computeFullAnalytics(
     else r.abc = 'C';
   }
 
-  // Dead stock (stock > 0 and no sale in 30 days)
+  // Dead stock (stock > 0 and no sale in 30 days, excluding services)
   const deadStock = ranked.filter(
-    (r) => r.product.stock > 0 && (r.lastSoldMs === 0 || nowMs - r.lastSoldMs > 30 * dayMs)
+    (r) => !r.product.isService && r.product.stock > 0 && (r.lastSoldMs === 0 || nowMs - r.lastSoldMs > 30 * dayMs)
   );
   const frozenCapitalKgs = deadStock.reduce((acc, r) => acc + r.stockValueCost, 0);
 
   // Below cost
   const belowCostItems = ranked.filter((r) => r.belowCost);
 
-  // Smart Reorder suggestions
+  // Smart Reorder suggestions (excluding services)
   const reorderList = ranked
+    .filter((r) => !r.product.isService)
     .map((r) => {
       const forecast14d = Math.ceil(r.qty14d * 1.25);
       const target = Math.max(r.product.minStock * 2, forecast14d, r.product.minStock);

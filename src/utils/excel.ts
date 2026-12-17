@@ -168,3 +168,23 @@ export async function parseProductsFromExcel(file: File): Promise<Product[]> {
   }
   return imported;
 }
+
+export async function exportOcrTableToExcel(
+  rows: { code?: string; name: string; qty: number; unit: string; unitPrice: number; total: number }[],
+  title = 'Таблица'
+) {
+  const XLSX = await import('xlsx');
+  const wb = XLSX.utils.book_new();
+  const data = rows.map((r, idx) => ({
+    '№': idx + 1,
+    Код: r.code || '',
+    Наименование: r.name,
+    'Кол-во': r.qty,
+    'Ед. изм.': r.unit,
+    Цена: r.unitPrice,
+    Сумма: r.total,
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data), 'Распознано');
+  const stamp = new Date().toISOString().slice(0, 10);
+  XLSX.writeFile(wb, `Esep_${title}_${stamp}.xlsx`);
+}

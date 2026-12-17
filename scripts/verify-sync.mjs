@@ -132,6 +132,16 @@ async function run() {
   const missingAsset = await fetch(`${BASE}/icons/does-not-exist-404.png`);
   await assert(missingAsset.status === 404, 'Missing static asset with extension returns 404 (not SPA index.html)');
 
+  const ocrFallback = await fetch(`${BASE}/api/ocr/parse`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'invoice', images: ['data:image/jpeg;base64,AAAA'] }),
+  }).then((r) => r.json());
+  await assert(
+    ocrFallback.ok === true || ocrFallback.fallback === 'local',
+    `POST /api/ocr/parse responds cleanly (${ocrFallback.ok ? 'engine=' + ocrFallback.engine : 'fallback=' + ocrFallback.fallback})`
+  );
+
   console.log('\nALL SYNC & PWA SERVER VERIFICATION CHECKS PASSED!');
 }
 

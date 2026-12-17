@@ -87,7 +87,7 @@ function sendJson(res, status, data) {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-Store-Key, X-Device-Id',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Store-Key, X-Device-Id, X-Gemini-Key',
     'Cache-Control': 'no-store',
   });
   res.end(body);
@@ -405,7 +405,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, X-Store-Key, X-Device-Id',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Store-Key, X-Device-Id, X-Gemini-Key',
     });
     res.end();
     return;
@@ -469,6 +469,139 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/sync/status' && req.method === 'GET') {
       const storeKey = sanitizeStoreKey(reqUrl.searchParams.get('storeKey'));
       return sendJson(res, 200, { ok: true, ...getStoreStatus(storeKey) });
+    }
+
+    if (pathname === '/api/ocr/parse' && req.method === 'POST') {
+      const body = await readJsonBody(req, 30 * 1024 * 1024);
+      const apiKey = String(req.headers['x-gemini-key'] || process.env.GEMINI_API_KEY || '').trim();
+      const images = Array.isArray(body.images) ? body.images.slice(0, 5) : [];
+      const mode = String(body.mode || 'invoice');
+
+      if (!images.length) {
+        return sendJson(res, 400, { ok: false, error: 'No images provided' });
+      }
+      if (!apiKey) {
+        return sendJson(res, 200, { ok: false, fallback: 'local', reason: 'no_api_key' });
+      }
+
+      const storeHint = [body.storeName, body.shopAliases].filter(Boolean).join(', ');
+      const categoriesHint = Array.isArray(body.expenseCategories) && body.expenseCategories.length
+        ? body.expenseCategories.join(', ')
+        : 'Аренда, Доставка, Зарплата, ГСМ, Коммунальные, Упаковка, Питание, Прочее';
+
+      let prompt = '';
+      if (mode === 'notebook') {
+        prompt = `Ты — точный бухгалтерский OCR для магазинов в Кыргызстане.
+На фото — рукописная или печатная таблица долгов из тетради (русский / кыргызский язык, кириллица и цифры).
+Извлеки КАЖДУЮ строку долга (клиент или поставщик). Если перед суммой стоит минус (или написано "аванс", "переплата") — верни отрицательное число.
+Верни строго JSON без пояснений:
+{
+  "rawText": "весь прочитанный текст построчно",
+  "debts": [
+    {
+      "name": "Имя или название",
+      "amount": 1500,
+      "currency": "KGS",
+      "date": "YYYY-MM-DD или пустая строка",
+      "phone": "телефон если есть, иначе пустая строка",
+      "note": "комментарий если есть"
+    }
+  ]
+}`;
+      } else if (mode === 'receipt') {
+        prompt = `Ты — точный OCR для кассовых и товарных чеков в Кыргызстане.
+Распознай итоговую сумму расхода, дату, краткое описание (магазин/товары) и выбери наиболее подходящую категорию из списка: [${categoriesHint}].
+Верни строго JSON без пояснений:
+{
+  "rawText": "весь прочитанный текст чека",
+  "receipt": {
+    "total": 1250,
+    "date": "YYYY-MM-DD или пустая строка",
+    "category": "Категория из списка",
+    "note": "Краткое описание чека"
+  }
+}`;
+      } else {
+        prompt = `Ты — точный бухгалтерский OCR для бумажных накладных, рукописных таблиц и списков товаров в Кыргызстане (русский/кыргызский).
+Наш собственный магазин может быть подписан как: "${storeHint || 'не указано'}" — НЕ записывай наш собственный магазин в counterpartyName!
+Извлеки таблицу товаров построчно: отделяй код/артикул (если есть, например НФ-000012) в поле code, не склеивая его с name.
+Единицу измерения нормализуй к одному из значений: шт, мешок, упак, м, м², м³, кг, т, л, рулон, лист, пачка, компл, пара.
+Если указана только сумма и количество — вычисли unitPrice = total / qty. Если указаны количество и цена — вычисли total = qty * unitPrice.
+Верни строго JSON без пояснений:
+{
+  "rawText": "весь прочитанный текст таблицы построчно",
+  "counterpartyName": "имя клиента или поставщика из шапки накладной (если есть, не наш магазин)",
+  "date": "YYYY-MM-DD или пустая строка",
+  "currency": "KGS",
+  "items": [
+    {
+      "code": "артикул или пустая строка",
+      "name": "Название товара",
+      "qty": 5,
+      "unit": "шт",
+      "unitPrice": 480,
+      "total": 2400
+    }
+  ]
+}`;
+      }
+
+      const parts = [{ text: prompt }];
+      for (const imgUrl of images) {
+        const match = String(imgUrl || '').match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+        if (match) {
+          parts.push({
+            inline_data: {
+              mime_type: match[1],
+              data: match[2],
+            },
+          });
+        }
+      }
+
+      if (parts.length < 2) {
+        return sendJson(res, 400, { ok: false, error: 'Invalid image data URLs' });
+      }
+
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 35000);
+        const geminiResp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [{ parts }],
+              generationConfig: {
+                temperature: 0.1,
+                responseMimeType: 'application/json',
+              },
+            }),
+          }
+        );
+        clearTimeout(timeout);
+
+        if (!geminiResp.ok) {
+          return sendJson(res, 200, {
+            ok: false,
+            fallback: 'local',
+            reason: `gemini_http_${geminiResp.status}`,
+          });
+        }
+        const geminiJson = await geminiResp.json();
+        const text = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const cleaned = text.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+        const parsed = JSON.parse(cleaned);
+        return sendJson(res, 200, { ok: true, engine: 'gemini', data: parsed });
+      } catch (err) {
+        return sendJson(res, 200, {
+          ok: false,
+          fallback: 'local',
+          reason: err instanceof Error ? err.message : 'gemini_error',
+        });
+      }
     }
 
     if (pathname === '/api/fx-rates' && req.method === 'GET') {

@@ -303,7 +303,49 @@ export function CustomersPage() {
               }`}
             >
               {enriched.length === 0 ? (
-                <div className="p-8 text-center text-xs text-[var(--ink-muted)]">Клиенты не найдены</div>
+                <div className="p-4">
+                  {customers.length === 0 ? (
+                    <div className="p-4 rounded-2xl border border-dashed border-[var(--control-border)] bg-[var(--surface-soft)] space-y-3">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                        Пример — так будут выглядеть должники
+                      </div>
+                      <div className="space-y-2 opacity-65 pointer-events-none select-none text-xs">
+                        <div className="p-2.5 rounded-xl bg-[var(--card)] border border-[var(--line)] flex items-center justify-between">
+                          <div>
+                            <div className="font-bold">Бакыт (прораб)</div>
+                            <div className="text-[11px] text-[var(--ink-muted)]">+996 555 12-34-56 · просрочен 3 дн.</div>
+                          </div>
+                          <span className="font-extrabold tabular-nums text-[var(--danger-ink)]">15 400 сом</span>
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-[var(--card)] border border-[var(--line)] flex items-center justify-between">
+                          <div>
+                            <div className="font-bold">Мээрим</div>
+                            <div className="text-[11px] text-[var(--ink-muted)]">Аванс / переплата</div>
+                          </div>
+                          <span className="font-extrabold tabular-nums text-[var(--success-ink)]">−500 сом</span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setQuickModal({ kind: 'smart_scan', initialMode: 'notebook', notebookKind: 'customers' })}
+                          className="px-3.5 py-2 dp-btn-primary text-xs font-bold flex items-center gap-1.5"
+                        >
+                          <Camera className="w-3.5 h-3.5" /> Сфотографировать тетрадь
+                        </button>
+                        <button
+                          type="button"
+                          onClick={openNewCustomer}
+                          className="px-3.5 py-2 dp-btn-secondary text-xs font-bold flex items-center gap-1.5"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Добавить вручную
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="py-6 text-center text-xs text-[var(--ink-muted)]">Клиенты не найдены</div>
+                  )}
+                </div>
               ) : (
                 enriched.map((row) => {
                   const selected = activeRow?.customer.id === row.customer.id;

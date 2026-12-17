@@ -11,9 +11,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useApp } from '../context/AppContext';
+import { useApp, type PurchasePrefillItem } from '../context/AppContext';
 import { createTransactionAtomic, nextDocNumber, saveEntity } from '../db/database';
 import { compressImageFile } from '../utils/image';
+import { SmartScanModal } from './SmartScanModal';
 import type {
   Currency,
   Customer,
@@ -76,15 +77,26 @@ export function QuickModals() {
 
   if (!quickModal) return null;
 
-  const isWide = quickModal.kind === 'notebook_import' || quickModal.kind === 'return_items';
+  const isWide =
+    quickModal.kind === 'notebook_import' ||
+    quickModal.kind === 'return_items' ||
+    quickModal.kind === 'smart_scan';
 
   return (
-    <div className="no-print fixed inset-0 z-[85] flex items-center justify-center p-3 sm:p-5 bg-black/50 backdrop-blur-xs">
+    <div className="no-print fixed inset-0 z-[85] flex items-end sm:items-center justify-center p-0 sm:p-5 bg-black/55 backdrop-blur-xs">
       <div
         className={`w-full ${
-          isWide ? 'max-w-3xl' : 'max-w-xl'
-        } dp-card overflow-hidden shadow-2xl max-h-[92vh] flex flex-col`}
+          isWide ? 'sm:max-w-3xl' : 'sm:max-w-xl'
+        } dp-card rounded-b-none sm:rounded-b-2xl rounded-t-2xl overflow-hidden shadow-2xl max-h-[94dvh] sm:max-h-[92vh] flex flex-col`}
       >
+        {quickModal.kind === 'smart_scan' && (
+          <SmartScanModal
+            initialMode={quickModal.initialMode}
+            initialNotebookKind={quickModal.notebookKind}
+            initialDocumentId={quickModal.documentId}
+            onClose={() => setQuickModal(null)}
+          />
+        )}
         {quickModal.kind === 'payment_in' && (
           <PaymentInForm initialCustomerId={quickModal.customerId} onClose={() => setQuickModal(null)} />
         )}
@@ -92,7 +104,15 @@ export function QuickModals() {
           <PaymentOutForm initialSupplierId={quickModal.supplierId} onClose={() => setQuickModal(null)} />
         )}
         {quickModal.kind === 'expense' && (
-          <ExpenseForm documentId={quickModal.documentId} onClose={() => setQuickModal(null)} />
+          <ExpenseForm
+            documentId={quickModal.documentId}
+            prefillAmount={quickModal.prefillAmount}
+            prefillCategory={quickModal.prefillCategory}
+            prefillDate={quickModal.prefillDate}
+            prefillNote={quickModal.prefillNote}
+            prefillPhoto={quickModal.prefillPhoto}
+            onClose={() => setQuickModal(null)}
+          />
         )}
         {quickModal.kind === 'transfer' && <TransferForm onClose={() => setQuickModal(null)} />}
         {quickModal.kind === 'withdrawal' && <WithdrawalForm onClose={() => setQuickModal(null)} />}
@@ -100,6 +120,7 @@ export function QuickModals() {
           <PurchaseModal
             initialSupplierId={quickModal.supplierId}
             prefillItems={quickModal.prefillItems}
+            documentId={quickModal.documentId}
             onClose={() => setQuickModal(null)}
           />
         )}
@@ -501,15 +522,39 @@ function PaymentOutForm({ initialSupplierId, onClose }: { initialSupplierId?: st
   );
 }
 
-function ExpenseForm({ documentId, onClose }: { documentId?: string; onClose: () => void }) {
-  const { settings, transactions, activeWallets, modules, updateSettings, currentStaff, notify } = useApp();
-  const [amount, setAmount] = useState('');
-  const [category, setCategory] = useState(settings.expenseCategories[0] || 'Аренда');
+function ExpenseForm({
+  documentId,
+  prefillAmount,
+  prefillCategory,
+  prefillDate,
+  prefillNote,
+  prefillPhoto,
+  onClose,
+}: {
+  documentId?: string;
+  prefillAmount?: number;
+  prefillCategory?: string;
+  prefillDate?: string;
+  prefillNote?: string;
+  prefillPhoto?: string;
+  onClose: () => void;
+}) {
+  const { settings, transactions, activeWallets, modules, updateSettings, currentStaff, notify, setQuickModal } = useApp();
+  const [amount, setAmount] = useState(prefillAmount ? String(prefillAmount) : '');
+  const [category, setCategory] = useState(
+    prefillCategory && settings.expenseCategories.includes(prefillCategory)
+      ? prefillCategory
+      : settings.expenseCategories[0] || 'Аренда'
+  );
   const [customCategory, setCustomCategory] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('cash');
-  const [dateTime, setDateTime] = useState(() => nowLocalIso().slice(0, 16));
-  const [notes, setNotes] = useState('');
-  const [photoDataUrl, setPhotoDataUrl] = useState<string>('');
+  const [dateTime, setDateTime] = useState(() =>
+    prefillDate && /^\d{4}-\d{2}-\d{2}$/.test(prefillDate)
+      ? `${prefillDate}T12:00`
+      : nowLocalIso().slice(0, 16)
+  );
+  const [notes, setNotes] = useState(prefillNote || '');
+  const [photoDataUrl, setPhotoDataUrl] = useState<string>(prefillPhoto || '');
   const [compressing, setCompressing] = useState(false);
 
   const wallets = useMemo(() => computeWalletBalances(settings, transactions), [settings, transactions]);
@@ -548,13 +593,14 @@ function ExpenseForm({ documentId, onClose }: { documentId?: string; onClose: ()
     }
 
     let linkedDocId = documentId;
-    if (photoDataUrl) {
+    if (photoDataUrl && !linkedDocId) {
       const docId = uid('doc');
       await saveEntity('documents', {
         id: docId,
         title: `Чек: ${finalCat} (${formatMoney(num)})`,
         kind: 'receipt',
         imageDataUrl: photoDataUrl,
+        ocrStatus: 'linked',
         extractedTotal: num,
         extractedNote: notes,
         date: nowLocalIso(),
@@ -601,7 +647,24 @@ function ExpenseForm({ documentId, onClose }: { documentId?: string; onClose: ()
   return (
     <form onSubmit={submit} className="flex flex-col flex-1 overflow-hidden">
       <ModalHeader title="Записать расход" subtitle="Спишется из кассы и учтётся в чистой прибыли" onClose={onClose} />
-      <div className="p-5 space-y-4 overflow-y-auto">
+      <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
+        {/* Prominent 1-tap Receipt Photo OCR banner */}
+        <button
+          type="button"
+          onClick={() => setQuickModal({ kind: 'smart_scan', initialMode: 'receipt' })}
+          className="w-full p-3.5 rounded-2xl bg-[var(--green-soft)] border border-[var(--green-border)] hover:brightness-95 text-left flex items-center gap-3 transition cursor-pointer"
+        >
+          <div className="w-10 h-10 rounded-xl bg-[var(--card)] text-[var(--green)] flex items-center justify-center shrink-0 border border-[var(--green-border)]">
+            <Camera className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-[var(--ink)]">Заполнить по фото чека</div>
+            <div className="text-xs text-[var(--ink-soft)]">
+              Сумма, дата и категория определятся автоматически
+            </div>
+          </div>
+        </button>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold mb-1.5">Сумма расхода, сом</label>
@@ -609,7 +672,7 @@ function ExpenseForm({ documentId, onClose }: { documentId?: string; onClose: ()
               type="number"
               step="any"
               min="1"
-              className="dp-input text-base font-bold tabular-nums"
+              className="dp-input py-3 text-xl font-extrabold tabular-nums"
               placeholder="0"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
@@ -959,13 +1022,15 @@ function AdjustmentForm({ initialCustomerId, onClose }: { initialCustomerId?: st
 function PurchaseModal({
   initialSupplierId,
   prefillItems,
+  documentId,
   onClose,
 }: {
   initialSupplierId?: string;
-  prefillItems?: { productId: string; qty: number }[];
+  prefillItems?: PurchasePrefillItem[];
+  documentId?: string;
   onClose: () => void;
 }) {
-  const { suppliers, products, transactions, settings, activeWallets, modules, currentStaff, notify } = useApp();
+  const { suppliers, products, transactions, settings, activeWallets, modules, currentStaff, notify, setQuickModal } = useApp();
   const [supplierId, setSupplierId] = useState(initialSupplierId || suppliers[0]?.id || '');
   const selectedSup = suppliers.find((s) => s.id === supplierId);
   const [currency, setCurrency] = useState<Currency>(
@@ -1008,18 +1073,23 @@ function PurchaseModal({
     if (!prefillItems?.length) return [];
     return prefillItems
       .map((pi) => {
-        const p = products.find((x) => x.id === pi.productId);
-        if (!p) return null;
+        const p = pi.productId ? products.find((x) => x.id === pi.productId) : undefined;
+        if (!p && !pi.name) return null;
         return {
           id: uid('pr'),
-          productId: p.id,
-          name: p.name,
-          unit: p.unit,
+          productId: p?.id || '',
+          name: p?.name || pi.name || 'Товар',
+          unit: p?.unit || pi.unit || 'шт',
           qty: pi.qty,
-          packMode: false,
-          packQty: p.packQty || 1,
-          unitPrice: convertCurrency(p.purchasePrice, p.purchaseCurrency, currency, settings.fxRates),
-          weightKg: p.weightKg,
+          packMode: Boolean(pi.packMode),
+          packQty: pi.packQty || p?.packQty || 1,
+          unitPrice:
+            pi.unitPrice !== undefined && pi.unitPrice > 0
+              ? pi.unitPrice
+              : p
+                ? convertCurrency(p.purchasePrice, p.purchaseCurrency, currency, settings.fxRates)
+                : 0,
+          weightKg: p?.weightKg || 0,
         };
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
@@ -1097,6 +1167,7 @@ function PurchaseModal({
       payments: paid > 0 ? [{ method: payMethod, amount: paid }] : [],
       totalCostKgs: totalKgs,
       totalWeightKg: Math.round(items.reduce((a, i) => a + i.qty * i.weightKg, 0)),
+      documentId,
       notes: notes.trim(),
       staffId: currentStaff.id,
       staffName: currentStaff.name,
@@ -1121,7 +1192,24 @@ function PurchaseModal({
         }
         onClose={onClose}
       />
-      <div className="p-5 space-y-4 overflow-y-auto">
+      <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
+        {/* 1-tap Paper Invoice Photo OCR */}
+        <button
+          type="button"
+          onClick={() => setQuickModal({ kind: 'smart_scan', initialMode: 'purchase' })}
+          className="w-full p-3.5 rounded-2xl bg-[var(--green-soft)] border border-[var(--green-border)] hover:brightness-95 text-left flex items-center gap-3 transition cursor-pointer"
+        >
+          <div className="w-10 h-10 rounded-xl bg-[var(--card)] text-[var(--green)] flex items-center justify-center shrink-0 border border-[var(--green-border)]">
+            <Camera className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-bold text-[var(--ink)]">Заполнить по фото накладной</div>
+            <div className="text-xs text-[var(--ink-soft)]">
+              Сфотографируйте бумажную таблицу — позиции, цены и суммы перенесутся сами
+            </div>
+          </div>
+        </button>
+
         <div className={`grid grid-cols-1 ${modules.multiCurrency ? 'sm:grid-cols-2' : ''} gap-3`}>
           <div>
             <label className="block text-xs font-semibold mb-1.5">Поставщик</label>
@@ -1696,18 +1784,18 @@ function NotebookImportModal({
   initialMode: 'customers' | 'suppliers';
   onClose: () => void;
 }) {
-  const { customers, suppliers, settings, modules, currentStaff, notify } = useApp();
+  const { customers, suppliers, settings, modules, currentStaff, notify, setQuickModal } = useApp();
   const canViewSuppliers = currentStaff.role !== 'seller';
   const [kindMode, setKindMode] = useState<'customers' | 'suppliers'>(
     canViewSuppliers ? initialMode : 'customers'
   );
   const [rows, setRows] = useState<NotebookRow[]>(() =>
-    Array.from({ length: 5 }, () => createEmptyNotebookRow())
+    Array.from({ length: 3 }, () => createEmptyNotebookRow())
   );
   const [saving, setSaving] = useState(false);
 
   const validRows = useMemo(
-    () => rows.filter((r) => r.name.trim() && (Number(r.amount) || 0) > 0),
+    () => rows.filter((r) => r.name.trim() && (Number(r.amount) || 0) !== 0),
     [rows]
   );
 
@@ -1745,8 +1833,8 @@ function NotebookImportModal({
 
       for (const row of validRows) {
         const cleanName = row.name.trim();
-        const amt = Math.max(0, Number(row.amount) || 0);
-        if (!cleanName || amt <= 0) continue;
+        const amt = Number(row.amount) || 0;
+        if (!cleanName || amt === 0) continue;
 
         if (kindMode === 'customers') {
           const existing = customers.find((c) => c.name.trim().toLowerCase() === cleanName.toLowerCase());
@@ -1876,7 +1964,17 @@ function NotebookImportModal({
         subtitle="Внесите список старых долгов за минуту — без кассовых операций и привязки к товарам"
         onClose={onClose}
       />
-      <div className="p-5 space-y-4 overflow-y-auto">
+      <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
+        {/* Prominent Camera Photo Scan Button (up to 5 notebook pages) */}
+        <button
+          type="button"
+          onClick={() => setQuickModal({ kind: 'smart_scan', initialMode: 'notebook', notebookKind: kindMode })}
+          className="w-full py-3.5 px-4 rounded-2xl bg-[var(--green)] hover:bg-[var(--green-hover)] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-xs cursor-pointer transition"
+        >
+          <Camera className="w-5 h-5" />
+          <span>Сфотографировать страницы тетради (до 5 фото)</span>
+        </button>
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex rounded-xl border border-[var(--line)] overflow-hidden text-xs font-bold">
             <button
@@ -1909,7 +2007,77 @@ function NotebookImportModal({
           </button>
         </div>
 
-        <div className="overflow-x-auto border border-[var(--line)] rounded-xl">
+        {/* Mobile Stacked Cards (zero horizontal scroll on phones!) */}
+        <div className="sm:hidden space-y-2.5">
+          {rows.map((r, idx) => (
+            <div key={r.id} className="p-3.5 rounded-xl border border-[var(--line)] bg-[var(--surface-soft)] space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-[var(--ink-muted)]">Запись #{idx + 1}</span>
+                {rows.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setRows((prev) => prev.filter((x) => x.id !== r.id))}
+                    className="p-1 text-[var(--ink-muted)] hover:text-[var(--danger-ink)] cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+              <input
+                className="dp-input py-2.5 text-sm font-semibold"
+                placeholder={kindMode === 'customers' ? 'Имя клиента (напр. Азамат)' : 'Название поставщика'}
+                value={r.name}
+                onChange={(e) => updateRow(idx, { name: e.target.value })}
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] font-semibold text-[var(--ink-muted)] block mb-0.5">
+                    Сумма (минус = аванс)
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    className="dp-input py-2 text-sm font-bold tabular-nums"
+                    placeholder="0"
+                    value={r.amount}
+                    onChange={(e) => updateRow(idx, { amount: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-semibold text-[var(--ink-muted)] block mb-0.5">Дата долга</label>
+                  <input
+                    type="date"
+                    className="dp-input py-2 text-xs"
+                    value={r.date}
+                    onChange={(e) => updateRow(idx, { date: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  className="dp-input py-2 text-xs flex-1"
+                  placeholder="Телефон (+996...)"
+                  value={r.phone}
+                  onChange={(e) => updateRow(idx, { phone: e.target.value })}
+                />
+                {modules.multiCurrency && (
+                  <select
+                    className="dp-input py-2 text-xs w-20"
+                    value={r.currency}
+                    onChange={(e) => updateRow(idx, { currency: e.target.value as Currency })}
+                  >
+                    <option value="KGS">сом</option>
+                    <option value="USD">$</option>
+                    <option value="RUB">₽</option>
+                  </select>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden sm:block overflow-x-auto border border-[var(--line)] rounded-xl">
           <table className="w-full text-xs">
             <thead className="bg-[var(--surface-soft)] text-[var(--ink-muted)] border-b border-[var(--line)]">
               <tr>
@@ -1940,9 +2108,8 @@ function NotebookImportModal({
                     <input
                       type="number"
                       step="any"
-                      min="0"
                       className="dp-input py-1.5 text-xs text-right font-bold tabular-nums w-28"
-                      placeholder="0"
+                      placeholder="0 (или -аванс)"
                       value={r.amount}
                       onChange={(e) => updateRow(idx, { amount: e.target.value })}
                     />

@@ -23,7 +23,7 @@ function offlinePwaPlugin(): Plugin {
             if (rel === '/screenshots') continue;
             walk(full, rel);
           } else if (entry.name !== 'sw.js') {
-            if (rel.includes('xlsx')) continue;
+            if (rel.includes('xlsx') || rel.includes('tesseract')) continue;
             if (!precacheUrls.includes(rel)) precacheUrls.push(rel);
           }
         }

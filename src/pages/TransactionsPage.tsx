@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Ban,
   Calendar,
+  Camera,
   Download,
   Edit3,
   Image as ImageIcon,
@@ -10,13 +11,15 @@ import {
   RotateCcw,
   Search,
   ShoppingCart,
+  Sparkles,
+  Trash2,
   Truck,
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { bulkChangeTransactionDateAtomic, voidTransactionAtomic } from '../db/database';
+import { bulkChangeTransactionDateAtomic, saveEntity, voidTransactionAtomic } from '../db/database';
 import type { DocumentItem, Transaction, TransactionType } from '../types/domain';
-import { dateKey, formatDateRu, formatMoney, todayIsoDate } from '../utils/finance';
+import { dateKey, formatDateRu, formatMoney, nowLocalIso, todayIsoDate } from '../utils/finance';
 import { exportFullExcelWorkbook } from '../utils/excel';
 
 const TYPE_LABELS: Record<TransactionType, { label: string; cls: string }> = {
@@ -68,6 +71,22 @@ export function TransactionsPage({ embedded = false }: { embedded?: boolean }) {
     for (const d of documents) map.set(d.id, d);
     return map;
   }, [documents]);
+
+  const linkedDocIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of transactions) {
+      if (t.documentId) set.add(t.documentId);
+    }
+    return set;
+  }, [transactions]);
+
+  const pendingPhotos = useMemo(
+    () =>
+      documents
+        .filter((d) => !d.deletedAt && d.ocrStatus === 'pending' && !linkedDocIds.has(d.id))
+        .sort((a, b) => b.date.localeCompare(a.date)),
+    [documents, linkedDocIds]
+  );
 
   const closedDateSet = useMemo(
     () => new Set(cashDayCloses.filter((c) => c.closed).map((c) => c.date)),
@@ -186,6 +205,12 @@ export function TransactionsPage({ embedded = false }: { embedded?: boolean }) {
           </div>
         )}
         <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => setQuickModal({ kind: 'smart_scan', initialMode: 'invoice' })}
+            className="px-3 py-2 rounded-xl bg-[var(--green-soft)] text-[var(--green)] border border-[var(--green-border)] hover:brightness-95 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Camera className="w-3.5 h-3.5" /> По фото
+          </button>
           <button onClick={() => setPage('pos')} className="px-3 py-2 dp-btn-primary text-xs flex items-center gap-1.5">
             <ShoppingCart className="w-3.5 h-3.5" /> Продажа
           </button>
@@ -219,6 +244,70 @@ export function TransactionsPage({ embedded = false }: { embedded?: boolean }) {
           </button>
         </div>
       </div>
+
+      {/* Deferred Photos Inbox ("Фото без записи") */}
+      {pendingPhotos.length > 0 && (
+        <div className="dp-card p-4 border-[var(--green-border)] bg-[var(--green-wash)] space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-bold flex items-center gap-1.5">
+                <Camera className="w-4 h-4 text-[var(--green)]" />
+                <span>Фото без записи ({pendingPhotos.length})</span>
+              </div>
+              <p className="text-[11px] text-[var(--ink-soft)]">
+                Фото само по себе не меняет долг или склад — нажмите «Распознать», чтобы оформить операцию.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {pendingPhotos.map((doc) => (
+              <div
+                key={doc.id}
+                className="p-2.5 rounded-xl bg-[var(--card)] border border-[var(--line)] flex items-center gap-3"
+              >
+                <button
+                  type="button"
+                  onClick={() => setPreviewDoc(doc)}
+                  className="w-12 h-12 rounded-lg overflow-hidden border border-[var(--line)] shrink-0 cursor-pointer"
+                >
+                  <img src={doc.imageDataUrl} alt={doc.title} className="w-full h-full object-cover" />
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-bold truncate">{doc.title}</div>
+                  <div className="text-[10px] text-[var(--ink-muted)]">{formatDateRu(doc.date, true)}</div>
+                  <div className="flex items-center gap-1.5 mt-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQuickModal({
+                          kind: 'smart_scan',
+                          initialMode: doc.ocrMode || 'invoice',
+                          documentId: doc.id,
+                        })
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-[var(--green)] text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3" /> Распознать
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void saveEntity('documents', { ...doc, deletedAt: nowLocalIso() }).then(() =>
+                          notify('Отложенное фото удалено', 'info')
+                        )
+                      }
+                      className="p-1 text-[var(--ink-muted)] hover:text-[var(--danger-ink)] cursor-pointer"
+                      title="Удалить фото"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="dp-card p-3.5 flex flex-wrap items-center gap-2">
@@ -374,7 +463,33 @@ export function TransactionsPage({ embedded = false }: { embedded?: boolean }) {
           );
         })}
         {filtered.length === 0 && (
-          <div className="py-10 text-center text-xs text-[var(--ink-muted)]">Операций не найдено</div>
+          <div className="p-4">
+            {transactions.length === 0 ? (
+              <div className="p-3.5 rounded-2xl border border-dashed border-[var(--control-border)] bg-[var(--surface-soft)] space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                  Пример — так будет выглядеть журнал
+                </div>
+                <div className="space-y-2 opacity-65 pointer-events-none select-none text-xs">
+                  <div className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--card)] border border-[var(--line)]">
+                    <div>
+                      <div className="font-bold">ПР-0001 · Бакыт</div>
+                      <div className="text-[11px] text-[var(--ink-muted)]">Продажа · Наличные + В долг</div>
+                    </div>
+                    <span className="font-extrabold tabular-nums">12 400 сом</span>
+                  </div>
+                  <div className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--card)] border border-[var(--line)]">
+                    <div>
+                      <div className="font-bold">РС-0001 · Доставка</div>
+                      <div className="text-[11px] text-[var(--ink-muted)]">Расход по фото чека</div>
+                    </div>
+                    <span className="font-extrabold tabular-nums text-[var(--danger-ink)]">−1 200 сом</span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="py-6 text-center text-xs text-[var(--ink-muted)]">Операций не найдено</div>
+            )}
+          </div>
         )}
       </div>
 
@@ -495,8 +610,34 @@ export function TransactionsPage({ embedded = false }: { embedded?: boolean }) {
               })}
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-sm text-[var(--ink-muted)]">
-                    Операций по выбранному фильтру нет
+                  <td colSpan={7} className="py-10 px-4 text-center">
+                    {transactions.length === 0 ? (
+                      <div className="max-w-md mx-auto p-4 rounded-2xl border border-dashed border-[var(--control-border)] bg-[var(--surface-soft)] text-left space-y-2.5">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                          Пример — так будет выглядеть журнал
+                        </div>
+                        <div className="space-y-2 opacity-65 pointer-events-none select-none text-xs">
+                          <div className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--card)] border border-[var(--line)]">
+                            <div>
+                              <span className="font-mono font-bold mr-2">ПР-0001</span>
+                              <span className="font-semibold">Бакыт (прораб)</span>
+                              <div className="text-[11px] text-[var(--ink-muted)]">Сегодня · Наличные + В долг</div>
+                            </div>
+                            <span className="font-extrabold tabular-nums">12 400 сом</span>
+                          </div>
+                          <div className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--card)] border border-[var(--line)]">
+                            <div>
+                              <span className="font-mono font-bold mr-2">РС-0001</span>
+                              <span className="font-semibold">Доставка (Портер)</span>
+                              <div className="text-[11px] text-[var(--ink-muted)]">Сегодня · Расход по чеку</div>
+                            </div>
+                            <span className="font-extrabold tabular-nums text-[var(--danger-ink)]">−1 200 сом</span>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="text-sm text-[var(--ink-muted)]">Операций по выбранному фильтру нет</span>
+                    )}
                   </td>
                 </tr>
               )}

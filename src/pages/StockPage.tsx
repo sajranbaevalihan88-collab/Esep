@@ -214,6 +214,14 @@ export function StockPage() {
           {canEditStock && (
             <>
               <button
+                onClick={() => setQuickModal({ kind: 'smart_scan', initialMode: 'purchase' })}
+                className="px-3 py-2 rounded-xl bg-[var(--green-soft)] text-[var(--green)] border border-[var(--green-border)] hover:brightness-95 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                title="Распознать накладную или прайс по фото"
+              >
+                <Camera className="w-4 h-4" />
+                По фото
+              </button>
+              <button
                 onClick={() => setQuickModal({ kind: 'purchase' })}
                 className="px-3 py-2 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
               >
@@ -410,7 +418,46 @@ export function StockPage() {
               );
             })}
             {filteredList.length === 0 && (
-              <div className="p-8 text-center text-xs text-[var(--ink-muted)]">Товары не найдены</div>
+              <div className="p-4">
+                {products.length === 0 ? (
+                  <div className="p-4 rounded-2xl border border-dashed border-[var(--control-border)] bg-[var(--surface-soft)] space-y-3">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                      Пример — так будет выглядеть склад
+                    </div>
+                    <div className="space-y-2 opacity-65 pointer-events-none select-none text-xs">
+                      <div className="p-2.5 rounded-xl bg-[var(--card)] border border-[var(--line)] flex items-center justify-between">
+                        <div>
+                          <div className="font-bold">Цемент М400 50 кг</div>
+                          <div className="text-[11px] text-[var(--ink-muted)]">Остаток: 120 мешок · Закуп: 410 сом</div>
+                        </div>
+                        <span className="font-extrabold tabular-nums">480 сом</span>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-[var(--card)] border border-[var(--line)] flex items-center justify-between">
+                        <div>
+                          <div className="font-bold">Доставка (услуга)</div>
+                          <div className="text-[11px] text-[var(--ink-muted)]">Услуга — без учёта остатков</div>
+                        </div>
+                        <span className="font-extrabold tabular-nums">1 000 сом</span>
+                      </div>
+                    </div>
+                    {canEditStock && (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button onClick={openNewProduct} className="px-3.5 py-2 dp-btn-primary text-xs font-bold flex items-center gap-1.5">
+                          <Plus className="w-3.5 h-3.5" /> Добавить первый товар
+                        </button>
+                        <button
+                          onClick={() => setQuickModal({ kind: 'smart_scan', initialMode: 'purchase' })}
+                          className="px-3.5 py-2 dp-btn-secondary text-xs font-bold flex items-center gap-1.5"
+                        >
+                          <Camera className="w-3.5 h-3.5 text-[var(--green)]" /> Скан накладной по фото
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="py-6 text-center text-xs text-[var(--ink-muted)]">Товары не найдены</div>
+                )}
+              </div>
             )}
           </div>
 
@@ -1025,6 +1072,7 @@ function ProductEditorModal({
       packQty: Number(form.packQty) || 1,
       weightKg: Number(form.weightKg) || 0,
       aliases: form.aliases?.trim() || '',
+      isService: Boolean(form.isService),
       supplierId: form.supplierId || undefined,
       showInCatalog: form.showInCatalog ?? true,
       catalogOrder: Number(form.catalogOrder) || 1,
@@ -1055,8 +1103,8 @@ function ProductEditorModal({
   );
 
   return (
-    <div className="fixed inset-0 z-[85] flex items-center justify-center p-3 sm:p-5 bg-black/50 backdrop-blur-xs">
-      <div className="w-full max-w-2xl dp-card overflow-hidden max-h-[92vh] flex flex-col">
+    <div className="fixed inset-0 z-[85] flex items-end sm:items-center justify-center p-0 sm:p-5 bg-black/55 backdrop-blur-xs">
+      <div className="w-full sm:max-w-2xl dp-card rounded-b-none sm:rounded-b-2xl rounded-t-2xl overflow-hidden max-h-[94dvh] sm:max-h-[92vh] flex flex-col">
         <div className="px-5 py-4 border-b border-[var(--line)] flex items-center justify-between bg-[var(--surface-soft)]">
           <h3 className="font-bold text-base">{form.id ? 'Редактировать товар' : 'Новый товар на склад'}</h3>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-[var(--surface-hover)] cursor-pointer">
@@ -1123,6 +1171,16 @@ function ProductEditorModal({
               />
             </div>
           </div>
+
+          <label className="flex items-center gap-2 text-xs font-semibold text-[var(--ink-soft)] cursor-pointer">
+            <input
+              type="checkbox"
+              className="w-4 h-4 accent-[var(--green)]"
+              checked={Boolean(form.isService)}
+              onChange={(e) => setForm({ ...form, isService: e.target.checked })}
+            />
+            <span>Услуга — без учёта остатков на складе (доставка, резка, монтаж...)</span>
+          </label>
 
           <div className="flex items-center justify-between text-xs px-3 py-2 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)]">
             <span>Себестоимость: <strong>{formatMoney(Math.round(previewMargin.costKgs))}</strong></span>

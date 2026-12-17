@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   Boxes,
   Calculator,
+  Camera,
   CheckCircle2,
   CreditCard,
   Edit3,
@@ -13,6 +14,7 @@ import {
   Plus,
   Printer,
   Receipt,
+  Search,
   ShoppingBag,
   TrendingUp,
   Truck,
@@ -51,10 +53,27 @@ export function DashboardPage() {
     setPosPrefill,
     setQuickModal,
     setPrintPayload,
+    setCommandOpen,
     notify,
     tr,
   } = useApp();
 
+  const [homeMode, setHomeMode] = useState<'full' | 'simple'>(() => {
+    try {
+      return localStorage.getItem('esep_home_mode') === 'simple' ? 'simple' : 'full';
+    } catch {
+      return 'full';
+    }
+  });
+  const toggleHomeMode = () => {
+    const next = homeMode === 'simple' ? 'full' : 'simple';
+    setHomeMode(next);
+    try {
+      localStorage.setItem('esep_home_mode', next);
+    } catch {
+      // ignore
+    }
+  };
   const [hoveredDay, setHoveredDay] = useState<number | null>(null);
   const [deliverModalTx, setDeliverModalTx] = useState<Transaction | null>(null);
   const [deliverCounts, setDeliverCounts] = useState<Record<string, number>>({});
@@ -148,14 +167,43 @@ export function DashboardPage() {
     <div className="space-y-5">
       {/* Header & Quick Actions */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight">{settings.storeName}</h1>
-          <p className="text-xs text-[var(--ink-muted)] mt-0.5 capitalize">
-            {new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })}
-          </p>
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight capitalize">
+              {new Date().toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' })}
+            </h1>
+            <div className="flex items-center gap-3 mt-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setPage('cashbox', { tab: 'shift' })}
+                className="font-bold text-[var(--green)] hover:underline cursor-pointer"
+              >
+                Итог дня →
+              </button>
+              <button
+                type="button"
+                onClick={toggleHomeMode}
+                className="text-[var(--ink-muted)] hover:text-[var(--ink)] underline cursor-pointer"
+              >
+                {homeMode === 'simple' ? 'Полная главная' : 'Простой вид'}
+              </button>
+            </div>
+          </div>
+
+          {/* Mobile quick search button right on Home (like native thumb UX) */}
+          <button
+            type="button"
+            onClick={() => setCommandOpen(true)}
+            className="md:hidden w-10 h-10 rounded-xl border border-[var(--line)] bg-[var(--card)] flex items-center justify-center text-[var(--ink-soft)] shrink-0 cursor-pointer active:scale-95 transition"
+            aria-label="Быстрый поиск"
+            title="Быстрый поиск"
+          >
+            <Search className="w-4 h-4" />
+          </button>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        {/* Desktop Quick Actions Bar */}
+        <div className="hidden sm:flex flex-wrap gap-2">
           <button
             onClick={() => setPage('pos')}
             className="px-4 py-2.5 dp-btn-primary text-xs sm:text-sm flex items-center gap-1.5 shadow-xs"
@@ -164,11 +212,18 @@ export function DashboardPage() {
             {tr('btn_new_sale')}
           </button>
           <button
+            onClick={() => setQuickModal({ kind: 'smart_scan', initialMode: 'invoice' })}
+            className="px-3.5 py-2.5 rounded-xl bg-[var(--green-soft)] text-[var(--green)] border border-[var(--green-border)] hover:brightness-95 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Camera className="w-4 h-4" />
+            Сканер фото
+          </button>
+          <button
             onClick={() => setQuickModal({ kind: 'payment_in' })}
             className="px-3 py-2.5 dp-btn-secondary text-xs font-semibold flex items-center gap-1.5"
           >
             <CreditCard className="w-4 h-4 text-[var(--green)]" />
-            Оплата
+            Клиент оплатил
           </button>
           {currentStaff.role !== 'seller' && (
             <button
@@ -207,52 +262,248 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {/* First-Time Getting Started Strip */}
-      {isBrandNewStore && (
-        <div className="dp-card p-5 border-[var(--green-border)] bg-[var(--green-wash)] space-y-4">
-          <div>
-            <h2 className="font-bold text-base">С чего начать работу</h2>
-            <p className="text-xs text-[var(--ink-soft)] mt-0.5">
-              Магазин готов. Добавьте товары, перенесите старые долги из тетради или оформите первую продажу.
-            </p>
+      {/* SIMPLE MODE (Big 1-thumb buttons for owners who want maximum simplicity) */}
+      {homeMode === 'simple' ? (
+        <div className="space-y-3 max-w-xl">
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => setPage('customers', { tab: 'customers', filter: 'debtors' })}
+              className="dp-card p-4 text-left hover:border-[var(--green)] transition cursor-pointer"
+            >
+              <div className="text-xs text-[var(--ink-muted)]">Мне должны</div>
+              <div className="text-lg font-extrabold tabular-nums mt-1 text-[var(--green)]">
+                {formatMoney(metrics.totalCustomerDebtKgs)}
+              </div>
+            </button>
+            {currentStaff.role !== 'seller' ? (
+              <button
+                type="button"
+                onClick={() => setPage('customers', { tab: 'suppliers' })}
+                className="dp-card p-4 text-left hover:border-[var(--green)] transition cursor-pointer"
+              >
+                <div className="text-xs text-[var(--ink-muted)]">Я должен</div>
+                <div className="text-lg font-extrabold tabular-nums mt-1 text-[var(--warn-ink)]">
+                  {formatMoney(metrics.totalSupplierDebtKgs)}
+                </div>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setPage('cashbox', { tab: 'shift' })}
+                className="dp-card p-4 text-left hover:border-[var(--green)] transition cursor-pointer"
+              >
+                <div className="text-xs text-[var(--ink-muted)]">Продажи сегодня</div>
+                <div className="text-lg font-extrabold tabular-nums mt-1">
+                  {formatMoney(metrics.todayMetrics.salesTotalKgs)}
+                </div>
+              </button>
+            )}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <button
-              onClick={() => setPage('stock')}
-              className="p-4 rounded-xl bg-[var(--card)] border border-[var(--line)] hover:border-[var(--green)] text-left flex items-center justify-between gap-3 transition cursor-pointer"
-            >
-              <div>
-                <div className="text-xs font-bold text-[var(--green)]">Шаг 1</div>
-                <div className="text-sm font-bold mt-0.5">Добавить товары</div>
-                <div className="text-xs text-[var(--ink-muted)] mt-0.5">Вручную или из Excel</div>
+
+          <button
+            type="button"
+            onClick={() => setPage('pos')}
+            className="w-full p-5 rounded-2xl bg-[var(--green)] text-white shadow-sm flex items-center justify-between cursor-pointer active:scale-[0.99] transition"
+          >
+            <div className="text-left">
+              <div className="text-base font-extrabold">Новая продажа</div>
+              <div className="text-xs text-white/80 mt-0.5">Наличные, перевод или в долг</div>
+            </div>
+            <Plus className="w-6 h-6 shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setQuickModal({ kind: 'smart_scan', initialMode: 'invoice' })}
+            className="w-full p-4 rounded-2xl bg-[var(--green-soft)] border border-[var(--green-border)] text-left flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[var(--card)] text-[var(--green)] flex items-center justify-center border border-[var(--green-border)] shrink-0">
+                <Camera className="w-5 h-5" />
               </div>
-              <Boxes className="w-5 h-5 text-[var(--green)] shrink-0" />
-            </button>
-            <button
-              onClick={() => setQuickModal({ kind: 'notebook_import', kindMode: 'customers' })}
-              className="p-4 rounded-xl bg-[var(--card)] border border-[var(--line)] hover:border-[var(--green)] text-left flex items-center justify-between gap-3 transition cursor-pointer"
-            >
               <div>
-                <div className="text-xs font-bold text-[var(--green)]">Шаг 2</div>
-                <div className="text-sm font-bold mt-0.5">Долги из тетради</div>
-                <div className="text-xs text-[var(--ink-muted)] mt-0.5">Быстрый перенос списком</div>
+                <div className="text-sm font-extrabold text-[var(--ink)]">Сканер таблицы / фото</div>
+                <div className="text-xs text-[var(--ink-soft)]">Снять бумажную накладную, тетрадь или чек</div>
               </div>
-              <Users className="w-5 h-5 text-[var(--green)] shrink-0" />
-            </button>
-            <button
-              onClick={() => setPage('pos')}
-              className="p-4 rounded-xl bg-[var(--card)] border border-[var(--line)] hover:border-[var(--green)] text-left flex items-center justify-between gap-3 transition cursor-pointer"
-            >
+            </div>
+            <ArrowRight className="w-4 h-4 text-[var(--green)] shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setQuickModal({ kind: 'payment_in' })}
+            className="w-full dp-card p-4 text-left flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[var(--surface-soft)] text-[var(--green)] flex items-center justify-center shrink-0">
+                <CreditCard className="w-5 h-5" />
+              </div>
               <div>
-                <div className="text-xs font-bold text-[var(--green)]">Шаг 3</div>
-                <div className="text-sm font-bold mt-0.5">Первая продажа</div>
-                <div className="text-xs text-[var(--ink-muted)] mt-0.5">Наличные, MBank или долг</div>
+                <div className="text-sm font-bold">Клиент принёс деньги</div>
+                <div className="text-xs text-[var(--ink-muted)]">Погашение долга с квитанцией в WhatsApp</div>
               </div>
-              <ArrowRight className="w-5 h-5 text-[var(--green)] shrink-0" />
-            </button>
-          </div>
+            </div>
+            <ArrowRight className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setQuickModal({ kind: 'expense' })}
+            className="w-full dp-card p-4 text-left flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[var(--danger-bg)] text-[var(--danger-ink)] flex items-center justify-center shrink-0">
+                <Receipt className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-sm font-bold">Внести расход</div>
+                <div className="text-xs text-[var(--ink-muted)]">Вручную или сфотографировать чек</div>
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 text-[var(--ink-muted)] shrink-0" />
+          </button>
+
+          {currentStaff.role !== 'seller' && (
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setQuickModal({ kind: 'purchase' })}
+                className="dp-card p-4 text-left space-y-1.5 cursor-pointer active:scale-[0.99] transition"
+              >
+                <Truck className="w-5 h-5 text-[var(--green)]" />
+                <div className="text-sm font-bold leading-tight">Товар от поставщика</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuickModal({ kind: 'payment_out' })}
+                className="dp-card p-4 text-left space-y-1.5 cursor-pointer active:scale-[0.99] transition"
+              >
+                <ArrowUpRight className="w-5 h-5 text-[var(--warn-ink)]" />
+                <div className="text-sm font-bold leading-tight">Оплатить поставщику</div>
+              </button>
+            </div>
+          )}
         </div>
-      )}
+      ) : (
+        <>
+          {/* Mobile Thumb-First Grouped Action Tiles (2x2 clean grid like best-in-class mobile POS) */}
+          <div className="sm:hidden space-y-3">
+            <div className="p-3 rounded-2xl bg-[var(--green-wash)] border border-[var(--green-border)] space-y-2">
+              <div className="text-[11px] font-bold text-[var(--green)] px-0.5">С клиентами</div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPage('pos')}
+                  className="min-h-[78px] p-3.5 rounded-xl bg-[var(--green)] text-white flex flex-col items-center justify-center gap-1.5 shadow-xs cursor-pointer active:scale-[0.98] transition"
+                >
+                  <Plus className="w-5 h-5" />
+                  <span className="text-xs font-extrabold">Продажа</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuickModal({ kind: 'payment_in' })}
+                  className="min-h-[78px] p-3.5 rounded-xl bg-[var(--card)] border border-[var(--line)] flex flex-col items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition"
+                >
+                  <CreditCard className="w-5 h-5 text-[var(--green)]" />
+                  <span className="text-xs font-bold text-center leading-tight">Клиент оплатил</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Highlighted Camera Table Scanner + Expense */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setQuickModal({ kind: 'smart_scan', initialMode: 'invoice' })}
+                className="min-h-[72px] p-3 rounded-2xl bg-[var(--green-soft)] border border-[var(--green-border)] flex flex-col items-center justify-center gap-1 text-center cursor-pointer active:scale-[0.98] transition"
+              >
+                <Camera className="w-5 h-5 text-[var(--green)]" />
+                <span className="text-xs font-extrabold text-[var(--green)] leading-tight">Сканер таблицы</span>
+                <span className="text-[10px] text-[var(--ink-soft)] leading-tight">Накладная / тетрадь</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuickModal({ kind: 'expense' })}
+                className="min-h-[72px] p-3 rounded-2xl bg-[var(--card)] border border-[var(--line)] flex flex-col items-center justify-center gap-1 text-center cursor-pointer active:scale-[0.98] transition"
+              >
+                <Receipt className="w-5 h-5 text-[var(--danger-ink)]" />
+                <span className="text-xs font-bold leading-tight">Внести расход</span>
+                <span className="text-[10px] text-[var(--ink-muted)] leading-tight">Вручную или чек</span>
+              </button>
+            </div>
+
+            {currentStaff.role !== 'seller' && (
+              <div className="dp-card p-3 space-y-2">
+                <div className="text-[11px] font-bold text-[var(--ink-muted)] px-0.5">С поставщиками</div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setQuickModal({ kind: 'purchase' })}
+                    className="min-h-[68px] p-3 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] flex flex-col items-center justify-center gap-1 text-center cursor-pointer active:scale-[0.98] transition"
+                  >
+                    <Truck className="w-4 h-4 text-[var(--green)]" />
+                    <span className="text-xs font-bold leading-tight">Товар от пост.</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQuickModal({ kind: 'payment_out' })}
+                    className="min-h-[68px] p-3 rounded-xl bg-[var(--surface-soft)] border border-[var(--line)] flex flex-col items-center justify-center gap-1 text-center cursor-pointer active:scale-[0.98] transition"
+                  >
+                    <ArrowUpRight className="w-4 h-4 text-[var(--warn-ink)]" />
+                    <span className="text-xs font-bold leading-tight">Оплата пост.</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* First-Time Getting Started Strip */}
+          {isBrandNewStore && (
+            <div className="dp-card p-5 border-[var(--green-border)] bg-[var(--green-wash)] space-y-4">
+              <div>
+                <h2 className="font-bold text-base">С чего начать работу</h2>
+                <p className="text-xs text-[var(--ink-soft)] mt-0.5">
+                  Магазин готов. Сфотографируйте тетрадь с долгами, добавьте товары или оформите первую продажу.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <button
+                  onClick={() => setQuickModal({ kind: 'smart_scan', initialMode: 'notebook', notebookKind: 'customers' })}
+                  className="p-4 rounded-xl bg-[var(--card)] border border-[var(--green-border)] hover:border-[var(--green)] text-left flex items-center justify-between gap-3 transition cursor-pointer"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-[var(--green)]">Шаг 1 · По фото</div>
+                    <div className="text-sm font-bold mt-0.5">Сфотографировать тетрадь</div>
+                    <div className="text-xs text-[var(--ink-muted)] mt-0.5">Перенесёт долги в базу сам</div>
+                  </div>
+                  <Camera className="w-5 h-5 text-[var(--green)] shrink-0" />
+                </button>
+                <button
+                  onClick={() => setPage('stock')}
+                  className="p-4 rounded-xl bg-[var(--card)] border border-[var(--line)] hover:border-[var(--green)] text-left flex items-center justify-between gap-3 transition cursor-pointer"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-[var(--green)]">Шаг 2</div>
+                    <div className="text-sm font-bold mt-0.5">Добавить товары</div>
+                    <div className="text-xs text-[var(--ink-muted)] mt-0.5">Вручную, из Excel или по фото</div>
+                  </div>
+                  <Boxes className="w-5 h-5 text-[var(--green)] shrink-0" />
+                </button>
+                <button
+                  onClick={() => setPage('pos')}
+                  className="p-4 rounded-xl bg-[var(--card)] border border-[var(--line)] hover:border-[var(--green)] text-left flex items-center justify-between gap-3 transition cursor-pointer"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-[var(--green)]">Шаг 3</div>
+                    <div className="text-sm font-bold mt-0.5">Первая продажа</div>
+                    <div className="text-xs text-[var(--ink-muted)] mt-0.5">Наличные, MBank или долг</div>
+                  </div>
+                  <ArrowRight className="w-5 h-5 text-[var(--green)] shrink-0" />
+                </button>
+              </div>
+            </div>
+          )}
 
       {/* Clean KPI Grid */}
       <div className="grid grid-cols-2 xl:grid-cols-3 gap-3">
@@ -595,6 +846,8 @@ export function DashboardPage() {
           )}
         </div>
       </div>
+        </>
+      )}
 
       {/* Partial Delivery Release Modal */}
       {deliverModalTx && (
